@@ -107,27 +107,16 @@ these small errors can really add up!
 
 #### Why don't you just use big.Rat?
 
-big.Rat is fine for representing rational numbers, but Decimal is better for
-representing money. Why? Here's a (contrived) example:
+`big.Rat` represents `1/3` exactly. If `x` and `y` are each `1/3`, then
+`z = 1 - x - y` is also `1/3`. Formatting each part with `FloatString(3)`
+rounds it to `0.333`, and the three displayed parts add up to `0.999`.
+The example adds the exact fractions first, so its total displays as `1.000`.
+[Run the rational example in the Go Playground](https://go.dev/play/p/lCZZs0w9KE).
 
-Let's say you use big.Rat, and you have two numbers, x and y, both
-representing 1/3, and you have `z = 1 - x - y = 1/3`. If you print each one
-out, the string output has to stop somewhere (let's say it stops at 3 decimal
-digits, for simplicity), so you'll get 0.333, 0.333, and 0.333. But where did
-the other 0.001 go?
-
-Here's the above example as code: https://go.dev/play/p/lCZZs0w9KE
-
-With Decimal, the strings being printed out represent the number exactly. So,
-if you have `x = y = 1/3` (with precision 3), they will actually be equal to
-0.333, and when you do `z = 1 - x - y`, `z` will be equal to .334. No money is
-unaccounted for!
-
-You still have to be careful. If you want to split a number `N` 3 ways, you
-can't just send `N/3` to three different people. You have to pick one to send
-`N - (2/3*N)` to. That person will receive the fraction of a penny remainder.
-
-But, it is much easier to be careful with Decimal than with big.Rat.
+To split a total already at the desired decimal scale, round the first two
+parts before subtracting them from the total. With Decimal, use `DivRound`
+to divide `1` by `3` to three decimal places for both `x` and `y`. Subtracting
+the two `0.333` parts from `1` leaves `0.334`, so the parts add up to `1.000`.
 
 #### Why isn't the API similar to big.Int's?
 

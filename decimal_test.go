@@ -2496,6 +2496,17 @@ func TestDecimal_RoundCash_Panic(t *testing.T) {
 	d.RoundCash(231)
 }
 
+func ExampleDecimal_Mod() {
+	one := NewFromInt(1)
+	for _, input := range []string{"5.124", "-5.124", "100000000000000000000.005"} {
+		fmt.Println(RequireFromString(input).Mod(one))
+	}
+	// Output:
+	// 0.124
+	// -0.124
+	// 0.005
+}
+
 func TestDecimal_Mod(t *testing.T) {
 	type Inp struct {
 		a string

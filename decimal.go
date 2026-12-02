@@ -854,7 +854,8 @@ func (d Decimal) DivRound(d2 Decimal, precision int32) Decimal {
 	return q
 }
 
-// Mod returns d % d2.
+// Mod returns the remainder of d divided by d2. A nonzero remainder has the
+// same sign as d. Taking the remainder modulo one gives the fractional part.
 func (d Decimal) Mod(d2 Decimal) Decimal {
 	_, r := d.QuoRem(d2, 0)
 	return r

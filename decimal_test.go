@@ -208,6 +208,21 @@ func TestNewFromFloat32Quick(t *testing.T) {
 	}
 }
 
+// TestNegZero is the regression test for https://github.com/shopspring/decimal/issues/150
+func TestNegZero(t *testing.T) {
+	negativeZero := math.Copysign(0, -1)
+	value := NewFromFloat(negativeZero)
+	if value.Sign() > -1 {
+		t.Errorf("Expected a negative sign but got %v", value.Sign())
+	}
+	actual, _ := value.Float64()
+	actualBits := math.Float64bits(actual)
+	expectedBits := math.Float64bits(negativeZero)
+	if actualBits != expectedBits {
+		t.Errorf("Expected bits %x but got %x", expectedBits, actualBits)
+	}
+}
+
 func TestNewFromString(t *testing.T) {
 	for _, x := range testTable {
 		s := x.short
@@ -785,7 +800,7 @@ func TestNewFromBigFloat(t *testing.T) {
 	}{
 		{"zero", new(big.Float).SetInt64(0), "0"},
 		{"uninitialized", new(big.Float), "0"},
-		{"negative zero", new(big.Float).Neg(new(big.Float)), "0"},
+		{"negative zero", new(big.Float).Neg(new(big.Float)), "-0"},
 		{"integer positive", new(big.Float).SetInt64(12345), "12345"},
 		{"integer negative", new(big.Float).SetInt64(-12345), "-12345"},
 		{"simple float positive", mustParseFloat("12.1", 64), "12.1"},
@@ -1374,7 +1389,13 @@ func TestDecimal_RoundAndStringFixed(t *testing.T) {
 			expected = "-" + expected
 		}
 		expectedStr := test.expectedFixed
-		if strings.ContainsAny(expectedStr, "123456789") && expectedStr != "" {
+		if test.input == "0" {
+			// "-0" is a negative zero now: its fixed form keeps the sign.
+			if expectedStr == "" {
+				expectedStr = "0"
+			}
+			expectedStr = "-" + expectedStr
+		} else if strings.ContainsAny(expectedStr, "123456789") && expectedStr != "" {
 			expectedStr = "-" + expectedStr
 		}
 		tests = append(tests,
@@ -1822,7 +1843,13 @@ func TestDecimal_BankRoundAndStringFixed(t *testing.T) {
 			expected = "-" + expected
 		}
 		expectedStr := test.expectedFixed
-		if strings.ContainsAny(expectedStr, "123456789") && expectedStr != "" {
+		if test.input == "0" {
+			// "-0" is a negative zero now: its fixed form keeps the sign.
+			if expectedStr == "" {
+				expectedStr = "0"
+			}
+			expectedStr = "-" + expectedStr
+		} else if strings.ContainsAny(expectedStr, "123456789") && expectedStr != "" {
 			expectedStr = "-" + expectedStr
 		}
 		tests = append(tests,
@@ -1978,7 +2005,6 @@ func TestDecimal_Sub(t *testing.T) {
 
 func TestDecimal_Neg(t *testing.T) {
 	inputs := map[string]string{
-		"0":     "0",
 		"10":    "-10",
 		"5.56":  "-5.56",
 		"-10":   "10",
@@ -1995,13 +2021,22 @@ func TestDecimal_Neg(t *testing.T) {
 			t.Errorf("expected %s, got %s", res, b.String())
 		}
 	}
+
+	// Neg flips the sign of zero too: -(+0) is -0 and -(-0) is +0.
+	if got := Zero.Neg().String(); got != "-0" {
+		t.Errorf("Neg(+0): expected -0, got %s", got)
+	}
+	if got := NewFromFloat(math.Copysign(0, -1)).Neg().String(); got != "0" {
+		t.Errorf("Neg(-0): expected 0, got %s", got)
+	}
 }
 
 func TestDecimal_NegFromEmpty(t *testing.T) {
 	a := Decimal{}
 	b := a.Neg()
-	if b.String() != "0" {
-		t.Errorf("expected %s, got %s", "0", b)
+	// Decimal{} is positive zero, so its negation is negative zero.
+	if b.String() != "-0" {
+		t.Errorf("expected -0, got %s", b)
 	}
 }
 
@@ -2296,7 +2331,7 @@ func createDivTestCases() []DivTestCase {
 func TestDecimal_QuoRem2(t *testing.T) {
 	for _, tc := range createDivTestCases() {
 		d := tc.d
-		if sign(tc.d2) == 0 {
+		if tc.d2.IsZero() {
 			continue
 		}
 		d2 := tc.d2
@@ -2401,7 +2436,7 @@ func TestDecimal_DivRound(t *testing.T) {
 func TestDecimal_DivRound2(t *testing.T) {
 	for _, tc := range createDivTestCases() {
 		d := tc.d
-		if sign(tc.d2) == 0 {
+		if tc.d2.IsZero() {
 			continue
 		}
 		d2 := tc.d2
@@ -5055,8 +5090,8 @@ func TestDecimal_ScientificNotation(t *testing.T) {
 		{"123456E2", "1.23456E7"},
 		{"0", "0"},
 		{"0E1", "0"},
-		{"-0", "0"},
-		{"-0.000", "0"},
+		{"-0", "-0"},
+		{"-0.000", "-0"},
 	}
 
 	for _, test := range tests {
@@ -5145,6 +5180,148 @@ func TestRescaleToZeroRepresentation(t *testing.T) {
 			t.Errorf("5e-%d Truncate(0) = %#v, want the same representation as %#v", k, got, want)
 		}
 	}
+}
+
+// TestDecimal_NegativeZero covers preserving a negative-zero sign (issue #150).
+// big.Int has no negative zero, so Decimal carries it explicitly: Sign() is -1
+// for a negative zero, but it still compares equal to (positive) zero.
+// MarshalBinary does not preserve the sign — its on-disk format (4-byte
+// exponent + gob coefficient) has no spare bit for it — but JSON, text and
+// BSON Decimal128 (which has a sign bit) do.
+func TestDecimal_NegativeZero(t *testing.T) {
+	negZeroFloat := math.Copysign(0, -1)
+	zeros := map[string]Decimal{
+		"NewFromFloat(-0)":                 NewFromFloat(negZeroFloat),
+		"NewFromFloat32(-0)":               NewFromFloat32(float32(negZeroFloat)),
+		"NewFromFloatWithExponent(-0, -2)": NewFromFloatWithExponent(negZeroFloat, -2),
+		"NewFromString(-0)":                RequireFromString("-0"),
+		"NewFromString(-0.00)":             RequireFromString("-0.00"),
+		"NewFromString(-0e3)":              RequireFromString("-0e3"),
+		"NewFromString(unicode -0)":        RequireFromString("\u22120"),
+		"New(0,0).Neg()":                   New(0, 0).Neg(),
+	}
+	if bf, err := NewFromBigFloat(mustBigFloat(t, "-0")); err != nil {
+		t.Errorf("NewFromBigFloat(-0): %v", err)
+	} else {
+		zeros["NewFromBigFloat(-0)"] = bf
+	}
+
+	for name, d := range zeros {
+		if !d.IsZero() || d.Sign() != -1 {
+			t.Errorf("%s: IsZero()=%v Sign()=%d, want true/-1", name, d.IsZero(), d.Sign())
+		}
+		if !d.IsNegative() || d.IsPositive() {
+			t.Errorf("%s: IsNegative()=%v IsPositive()=%v, want true/false", name, d.IsNegative(), d.IsPositive())
+		}
+		if f, exact := d.Float64(); !exact || math.Float64bits(f) != 0x8000000000000000 {
+			t.Errorf("%s: Float64()=%v (bits %x, exact %v), want negative zero", name, f, math.Float64bits(f), exact)
+		}
+		if !d.Equal(Zero) || d.Cmp(Zero) != 0 || !Zero.Equal(d) {
+			t.Errorf("%s: must compare equal to Zero, Cmp=%d", name, d.Cmp(Zero))
+		}
+		if d.String() != "-0" && d.String() != "-0.00" && d.String() != "-0E3" {
+			t.Errorf("%s: String()=%q, want a negative zero", name, d.String())
+		}
+		if d.Abs().Sign() == -1 {
+			t.Errorf("%s: Abs()=%q Sign()=%d, want positive zero", name, d.Abs().String(), d.Abs().Sign())
+		}
+		if d.Neg().Sign() != 0 || d.Neg().IsNegative() {
+			t.Errorf("%s: Neg() must be positive zero, got Sign()=%d String()=%q", name, d.Neg().Sign(), d.Neg().String())
+		}
+		// BSON Decimal128 has a sign bit, so it round-trips a negative zero.
+		typ, data, err := d.MarshalBSONValue()
+		if err != nil {
+			t.Errorf("%s: MarshalBSONValue: %v", name, err)
+		} else {
+			var rt Decimal
+			if err := rt.UnmarshalBSONValue(typ, data); err != nil || rt.Sign() != -1 {
+				t.Errorf("%s: BSON round trip Sign()=%d err=%v, want -1/nil", name, rt.Sign(), err)
+			}
+		}
+	}
+
+	// Positive zero is unchanged.
+	posZero := NewFromFloat(0)
+	if posZero.Sign() != 0 || posZero.IsNegative() || posZero.String() != "0" {
+		t.Errorf("NewFromFloat(0): Sign()=%d String()=%q, want 0/\"0\"", posZero.Sign(), posZero.String())
+	}
+	if f, _ := posZero.Float64(); math.Float64bits(f) != 0 {
+		t.Errorf("NewFromFloat(0): Float64 bits %x, want 0", math.Float64bits(f))
+	}
+
+	// UnmarshalBinary into a reused negative-zero receiver must clear the sign:
+	// the binary format stores positive zero only.
+	reuse := zeros["NewFromFloat(-0)"]
+	if b, err := Zero.MarshalBinary(); err != nil {
+		t.Errorf("MarshalBinary(+0): %v", err)
+	} else if err := reuse.UnmarshalBinary(b); err != nil || reuse.Sign() != 0 {
+		t.Errorf("UnmarshalBinary(+0) into -0 receiver: Sign()=%d err=%v", reuse.Sign(), err)
+	}
+
+	// Sign survives rescaling and rounding to zero places, and exponent is kept.
+	if got := zeros["NewFromString(-0.00)"].Round(2); got.Sign() != -1 || got.Exponent() != -2 {
+		t.Errorf("Round(2) of -0.00: Sign()=%d Exponent()=%d String()=%q", got.Sign(), got.Exponent(), got.String())
+	}
+	// Rounding a nonzero value to zero does not gain a sign: -0.1 rounds to
+	// positive zero, as before (only an input that is already -0 keeps it).
+	if got := RequireFromString("-0.1").Round(0); got.Sign() != 0 || got.String() != "0" {
+		t.Errorf("Round(0) of -0.1: Sign()=%d String()=%q, want 0/\"0\"", got.Sign(), got.String())
+	}
+
+	// Arithmetic producing a zero result follows the sign of the inputs where
+	// that is defined: -0 + -0 = -0, 5 + -5 = +0, -0 * 5 = -0, -0 / 5 = -0.
+	negZero := zeros["NewFromFloat(-0)"]
+	cases := []struct {
+		name string
+		got  Decimal
+		want int
+	}{
+		{"-0 + -0", negZero.Add(negZero), -1},
+		{"-0 + +0", negZero.Add(Zero), 0},
+		{"5 + -5", NewFromInt(5).Add(NewFromInt(-5)), 0},
+		{"-0 - +0", negZero.Sub(Zero), -1},
+		{"+0 - +0", Zero.Sub(Zero), 0},
+		{"-0 * 5", negZero.Mul(NewFromInt(5)), -1},
+		{"5 * -0", NewFromInt(5).Mul(negZero), -1},
+		{"-0 * -5", negZero.Mul(NewFromInt(-5)), 0},
+		{"-0 / 5", negZero.Div(NewFromInt(5)), -1},
+		{"5 * 0 (positive zero result)", NewFromInt(5).Mul(Zero), 0},
+	}
+	for _, c := range cases {
+		if c.got.Sign() != c.want || !c.got.IsZero() {
+			t.Errorf("%s: Sign()=%d String()=%q, want Sign()=%d", c.name, c.got.Sign(), c.got.String(), c.want)
+		}
+	}
+
+	// StringFixed of a negative zero keeps the sign.
+	defer func() { TrimTrailingZeros = true }()
+	TrimTrailingZeros = false
+	if got := negZero.StringFixed(2); got != "-0.00" {
+		t.Errorf("StringFixed(2) of -0: got %q, want \"-0.00\"", got)
+	}
+	TrimTrailingZeros = true
+	if got := negZero.String(); got != "-0" {
+		t.Errorf("String() of -0: got %q, want \"-0\"", got)
+	}
+
+	// MarshalJSON round trip.
+	if b, err := negZero.MarshalJSON(); err != nil {
+		t.Errorf("MarshalJSON: %v", err)
+	} else {
+		var rt Decimal
+		if err := rt.UnmarshalJSON(b); err != nil || rt.Sign() != -1 {
+			t.Errorf("JSON round trip %s: Sign()=%d err=%v", b, rt.Sign(), err)
+		}
+	}
+}
+
+func mustBigFloat(t *testing.T, s string) *big.Float {
+	t.Helper()
+	f, _, err := big.ParseFloat(s, 10, 64, big.ToNearestEven)
+	if err != nil {
+		t.Fatalf("ParseFloat(%q): %v", s, err)
+	}
+	return f
 }
 
 // TestRoundingExponentNormalization verifies that RoundUp, RoundDown,

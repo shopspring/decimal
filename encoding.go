@@ -50,6 +50,7 @@ func (d *Decimal) UnmarshalBinary(data []byte) error {
 		return fmt.Errorf("error decoding binary: exponent %d exceeds MaxDecodeExponent (%d)", exp, MaxDecodeExponent)
 	}
 	d.exp = exp
+	d.negZero = false // the binary format has no negative zero; see MarshalBinary
 
 	// Extract the value
 	d.value = new(big.Int)
@@ -328,7 +329,7 @@ func decodeDecimal128(data []byte) (Decimal, error) {
 	if neg {
 		value.Neg(value)
 	}
-	return Decimal{value: value, exp: exp}, nil
+	return Decimal{value: value, exp: exp, negZero: neg && value.Sign() == 0}, nil
 }
 
 func unquoteIfQuoted(value string) string {

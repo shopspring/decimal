@@ -130,6 +130,15 @@ type Decimal struct {
 	// could make exp a *big.Int but it would hurt performance and numbers
 	// like that are unrealistic.
 	exp int32
+
+	// negZero is true only together with a zero value, and distinguishes
+	// negative zero (-0) from positive zero: big.Int has no negative zero,
+	// so the sign would otherwise be lost. Sign() returns -1 for a negative
+	// zero, but it still compares equal to positive zero. It is set by
+	// NewFromString("-0"), NewFromFloat(math.Copysign(0, -1)) and friends,
+	// and cleared whenever an operation produces a nonzero value or a
+	// positive zero.
+	negZero bool
 }
 
 func (d Decimal) getValue() *big.Int {
@@ -137,6 +146,16 @@ func (d Decimal) getValue() *big.Int {
 		return zeroInt
 	}
 	return d.value
+}
+
+// isNegZero reports whether d is a negative zero.
+func (d Decimal) isNegZero() bool {
+	return d.negZero && d.getValue().Sign() == 0
+}
+
+// negativeZero returns a zero Decimal with a negative sign.
+func negativeZero(exp int32) Decimal {
+	return Decimal{value: big.NewInt(0), exp: exp, negZero: true}
 }
 
 // New returns a new fixed-point decimal, value * 10 ^ exp.
@@ -229,6 +248,10 @@ func NewFromBigFloat(value *big.Float) (Decimal, error) {
 		return Decimal{}, fmt.Errorf("can't convert infinite *big.Float to decimal")
 	}
 	if value.Sign() == 0 {
+		// big.Float.Sign does not distinguish -0, but its text form does.
+		if strings.HasPrefix(value.Text('g', -1), "-") {
+			return negativeZero(0), nil
+		}
 		return New(0, 0), nil
 	}
 	return NewFromString(value.Text('g', -1))
@@ -321,8 +344,9 @@ func NewFromString(value string) (Decimal, error) {
 	}
 
 	return Decimal{
-		value: dValue,
-		exp:   int32(exp),
+		value:   dValue,
+		exp:     int32(exp),
+		negZero: dValue.Sign() == 0 && strings.HasPrefix(value, "-"),
 	}, nil
 }
 
@@ -404,9 +428,15 @@ func RequireFromString(value string) Decimal {
 //
 // For slightly faster conversion, use NewFromFloatWithExponent where you can specify the precision in absolute terms.
 //
+// Negative zero is preserved: NewFromFloat(math.Copysign(0, -1)) returns a
+// negative zero, whose Sign() is -1 and whose Float64() is negative zero.
+//
 // NOTE: this will panic on NaN, +/-inf
 func NewFromFloat(value float64) Decimal {
 	if value == 0 {
+		if math.Signbit(value) {
+			return negativeZero(0)
+		}
 		return New(0, 0)
 	}
 	return newFromFloat(value, 64)
@@ -426,6 +456,9 @@ func NewFromFloat(value float64) Decimal {
 // NOTE: this will panic on NaN, +/-inf
 func NewFromFloat32(value float32) Decimal {
 	if value == 0 {
+		if math.Signbit(float64(value)) {
+			return negativeZero(0)
+		}
 		return New(0, 0)
 	}
 	return newFromFloat(float64(value), 32)
@@ -509,6 +542,9 @@ func NewFromFloatWithExponent(value float64, exp int32) Decimal {
 	if exp2 == 0 {
 		// specials
 		if mant == 0 {
+			if sign == 1 {
+				return negativeZero(exp)
+			}
 			return Decimal{}
 		}
 		// subnormal
@@ -579,8 +615,9 @@ func NewFromFloatWithExponent(value float64, exp int32) Decimal {
 // Copy returns a copy of decimal with the same value and exponent, but a different pointer to value.
 func (d Decimal) Copy() Decimal {
 	return Decimal{
-		value: new(big.Int).Set(d.getValue()),
-		exp:   d.exp,
+		value:   new(big.Int).Set(d.getValue()),
+		exp:     d.exp,
+		negZero: d.isNegZero(),
 	}
 }
 
@@ -606,8 +643,9 @@ func (d Decimal) Copy() Decimal {
 func (d Decimal) rescale(exp int32) Decimal {
 	if d.exp == exp {
 		return Decimal{
-			new(big.Int).Set(d.getValue()),
-			d.exp,
+			value:   new(big.Int).Set(d.getValue()),
+			exp:     d.exp,
+			negZero: d.isNegZero(),
 		}
 	}
 
@@ -626,8 +664,9 @@ func (d Decimal) rescale(exp int32) Decimal {
 	}
 
 	return Decimal{
-		value: value,
-		exp:   exp,
+		value:   value,
+		exp:     exp,
+		negZero: d.isNegZero() && value.Sign() == 0,
 	}
 }
 
@@ -649,17 +688,20 @@ func (d Decimal) Add(d2 Decimal) Decimal {
 	if d.exp < d2.exp {
 		r := d2.rescale(d.exp)
 		r.value.Add(d.getValue(), r.value)
+		r.negZero = r.value.Sign() == 0 && d.isNegZero() && d2.isNegZero()
 		return r
 	} else if d.exp > d2.exp {
 		r := d.rescale(d2.exp)
 		r.value.Add(r.value, d2.getValue())
+		r.negZero = r.value.Sign() == 0 && d.isNegZero() && d2.isNegZero()
 		return r
 	}
 
 	d3Value := new(big.Int).Add(d.getValue(), d2.getValue())
 	return Decimal{
-		value: d3Value,
-		exp:   d.exp,
+		value:   d3Value,
+		exp:     d.exp,
+		negZero: d3Value.Sign() == 0 && d.isNegZero() && d2.isNegZero(),
 	}
 }
 
@@ -669,17 +711,20 @@ func (d Decimal) Sub(d2 Decimal) Decimal {
 	if d.exp < d2.exp {
 		r := d2.rescale(d.exp)
 		r.value.Sub(d.getValue(), r.value)
+		r.negZero = r.value.Sign() == 0 && d.isNegZero() && !d2.isNegZero()
 		return r
 	} else if d.exp > d2.exp {
 		r := d.rescale(d2.exp)
 		r.value.Sub(r.value, d2.getValue())
+		r.negZero = r.value.Sign() == 0 && d.isNegZero() && !d2.isNegZero()
 		return r
 	}
 
 	d3Value := new(big.Int).Sub(d.getValue(), d2.getValue())
 	return Decimal{
-		value: d3Value,
-		exp:   d.exp,
+		value:   d3Value,
+		exp:     d.exp,
+		negZero: d3Value.Sign() == 0 && d.isNegZero() && !d2.isNegZero(),
 	}
 }
 
@@ -687,8 +732,9 @@ func (d Decimal) Sub(d2 Decimal) Decimal {
 func (d Decimal) Neg() Decimal {
 	val := new(big.Int).Neg(d.getValue())
 	return Decimal{
-		value: val,
-		exp:   d.exp,
+		value:   val,
+		exp:     d.exp,
+		negZero: d.getValue().Sign() == 0 && !d.isNegZero(),
 	}
 }
 
@@ -703,8 +749,9 @@ func (d Decimal) Mul(d2 Decimal) Decimal {
 
 	d3Value := new(big.Int).Mul(d.getValue(), d2.getValue())
 	return Decimal{
-		value: d3Value,
-		exp:   int32(expInt64),
+		value:   d3Value,
+		exp:     int32(expInt64),
+		negZero: d3Value.Sign() == 0 && (d.Sign() < 0) != (d2.Sign() < 0),
 	}
 }
 
@@ -724,14 +771,16 @@ func (d Decimal) Shift(shift int32) Decimal {
 		value = zeroInt
 	}
 	return Decimal{
-		value: value,
-		exp:   int32(exp),
+		value:   value,
+		exp:     int32(exp),
+		negZero: d.isNegZero(),
 	}
 }
 
 // Normalize returns d with the trailing zeros removed from its coefficient, so equal decimals get the
 // same coefficient and exponent: 1.50, 1.5 and New(15, -1) all become New(15, -1), and every zero
-// becomes Decimal{}, the same as Zero. It's like Java's BigDecimal.stripTrailingZeros.
+// becomes Decimal{}, the same as Zero — except a negative zero, which stays a negative zero
+// with exponent 0 so that its sign is not lost. It's like Java's BigDecimal.stripTrailingZeros.
 //
 // reflect.DeepEqual, and test helpers built on it such as testify's assert.Equal and gomock.Eq, compare
 // the coefficient and exponent rather than the value, so normalize decimals before comparing them that
@@ -742,6 +791,9 @@ func (d Decimal) Shift(shift int32) Decimal {
 func (d Decimal) Normalize() Decimal {
 	v := d.getValue()
 	if v.Sign() == 0 {
+		if d.isNegZero() {
+			return negativeZero(0)
+		}
 		return Decimal{}
 	}
 
@@ -821,8 +873,8 @@ func (d Decimal) quoRem(d2 Decimal, precision int32, bb *big.Int) (Decimal, Deci
 	}
 	var q, r big.Int
 	q.QuoRem(&aa, bb, &r)
-	dq := Decimal{value: &q, exp: scale}
-	dr := Decimal{value: &r, exp: scalerest}
+	dq := Decimal{value: &q, exp: scale, negZero: q.Sign() == 0 && (d.Sign() < 0) != (d2.Sign() < 0)}
+	dr := Decimal{value: &r, exp: scalerest, negZero: r.Sign() == 0 && d.Sign() < 0}
 	return dq, dr
 }
 
@@ -933,7 +985,7 @@ func (d Decimal) Cmp(d2 Decimal) int {
 	if d.exp == d2.exp {
 		return d.getValue().Cmp(d2.getValue())
 	}
-	if s, s2 := d.Sign(), d2.Sign(); s != s2 {
+	if s, s2 := d.getValue().Sign(), d2.getValue().Sign(); s != s2 {
 		if s > s2 {
 			return 1
 		}
@@ -994,11 +1046,20 @@ func (d Decimal) LessThanOrEqual(d2 Decimal) bool {
 
 // Sign returns:
 //
-//	-1 if d <  0
+//	-1 if d < 0, or d is a negative zero
 //	 0 if d == 0
 //	+1 if d >  0
+//
+// A negative zero (see NewFromFloat) has Sign() -1 even though it compares
+// equal to positive zero with Cmp and Equal.
 func (d Decimal) Sign() int {
-	return d.getValue().Sign()
+	if s := d.getValue().Sign(); s != 0 {
+		return s
+	}
+	if d.isNegZero() {
+		return -1
+	}
+	return 0
 }
 
 // IsPositive return
@@ -1025,7 +1086,7 @@ func (d Decimal) IsNegative() bool {
 //	false if d > 0
 //	false if d < 0
 func (d Decimal) IsZero() bool {
-	return d.Sign() == 0
+	return d.getValue().Sign() == 0
 }
 
 // Exponent returns the exponent, or scale component of the decimal.
@@ -1086,6 +1147,9 @@ func (d Decimal) Float64() (f float64, exact bool) {
 	// Rat() materializes 10^|exp|, which takes forever for huge exponents.
 	// Values that far outside the float64 range don't need it: they always
 	// round to zero or overflow to infinity.
+	if d.isNegZero() {
+		return math.Copysign(0, -1), true
+	}
 	sign := d.Sign()
 	if sign == 0 {
 		return 0, true
@@ -1269,6 +1333,8 @@ func (d Decimal) formatFixed(f fmt.State) {
 
 func (d Decimal) goSyntax() string {
 	switch {
+	case d.isNegZero():
+		return fmt.Sprintf("decimal.RequireFromString(\"-0\").Shift(%d)", d.exp)
 	case d.value == nil:
 		return "decimal.Decimal{}"
 	case d.value.IsInt64():
@@ -1332,7 +1398,7 @@ func (d Decimal) RoundCeil(places int32) Decimal {
 		q.SetBits([]big.Word{})
 	}
 
-	return Decimal{value: q, exp: -places}
+	return Decimal{value: q, exp: -places, negZero: q.Sign() == 0 && d.isNegZero()}
 }
 
 // RoundFloor rounds the decimal towards -infinity.
@@ -1360,7 +1426,7 @@ func (d Decimal) RoundFloor(places int32) Decimal {
 		q.SetBits([]big.Word{})
 	}
 
-	return Decimal{value: q, exp: -places}
+	return Decimal{value: q, exp: -places, negZero: q.Sign() == 0 && d.isNegZero()}
 }
 
 // RoundUp rounds the decimal away from zero.
@@ -1386,7 +1452,7 @@ func (d Decimal) RoundUp(places int32) Decimal {
 		q.Sub(q, oneInt)
 	}
 
-	return Decimal{value: q, exp: -places}
+	return Decimal{value: q, exp: -places, negZero: q.Sign() == 0 && d.isNegZero()}
 }
 
 // RoundDown rounds the decimal towards zero.
@@ -1478,7 +1544,7 @@ func (d Decimal) Floor() Decimal {
 
 	// NOTE(vadim): must negate after casting to prevent int32 overflow
 	z := new(big.Int).Div(d.getValue(), pow10(-int64(d.exp)))
-	return Decimal{value: z, exp: 0}
+	return Decimal{value: z, exp: 0, negZero: z.Sign() == 0 && d.isNegZero()}
 }
 
 // Ceil returns the nearest integer value greater than or equal to d.
@@ -1492,7 +1558,7 @@ func (d Decimal) Ceil() Decimal {
 	if m.Sign() != 0 {
 		z.Add(z, oneInt)
 	}
-	return Decimal{value: z, exp: 0}
+	return Decimal{value: z, exp: 0, negZero: z.Sign() == 0 && d.isNegZero()}
 }
 
 // Truncate truncates off digits from the number, without rounding.
@@ -1522,19 +1588,29 @@ func (d Decimal) StringScaled(exp int32) string {
 
 func (d Decimal) string(trimTrailingZeros, useScientificNotation bool) string {
 	if d.exp == 0 {
+		if d.isNegZero() {
+			return "-0"
+		}
 		return d.getValue().String()
 	}
 	if d.exp >= 0 {
 		if useScientificNotation {
 			return d.ScientificNotationString()
 		}
-		return d.rescale(0).value.String()
+		r := d.rescale(0)
+		if r.isNegZero() {
+			return "-0"
+		}
+		return r.value.String()
 	}
 
 	str := d.getValue().String()
 	sign := ""
 	if str[0] == '-' {
 		sign, str = "-", str[1:]
+	}
+	if sign == "" && d.isNegZero() {
+		sign = "-"
 	}
 
 	var intPart, leadingZeros, fractionalPart string
@@ -1581,11 +1657,14 @@ func (d Decimal) string(trimTrailingZeros, useScientificNotation bool) string {
 // The notation is normalized to have one non-zero digit followed by a decimal point and
 // the remaining significant digits followed by "E" and the base-10 exponent.
 //
-// A zero, which has no significant digits, is simply serialized to "0".
+// A zero, which has no significant digits, is simply serialized to "0" (or "-0" for a negative zero).
 func (d Decimal) ScientificNotationString() string {
 	exp := int(d.exp)
 	intStr := new(big.Int).Abs(d.getValue()).String()
 	if intStr == "0" {
+		if d.isNegZero() {
+			return "-0"
+		}
 		return intStr
 	}
 	first := intStr[0]

@@ -82,7 +82,7 @@ func (d Decimal) PowWithPrecision(d2 Decimal, precision int32) (Decimal, error) 
 		if d2.Sign() < 0 {
 			return Decimal{}, fmt.Errorf("cannot represent infinity value of 0 ** y, where y < 0")
 		}
-		return Decimal{zeroInt, 0}, nil
+		return Decimal{value: zeroInt, exp: 0}, nil
 	}
 
 	if d2.IsInteger() {
@@ -145,7 +145,7 @@ func (d Decimal) powBigIntWithPrecision(exp *big.Int, precision int32) (Decimal,
 	case d.IsZero() && exp.Sign() == 0:
 		return Decimal{}, fmt.Errorf("cannot represent undefined value of 0**0")
 	case exp.Sign() == 0:
-		return Decimal{oneInt, 0}, nil
+		return Decimal{value: oneInt, exp: 0}, nil
 	case d.IsZero():
 		return Decimal{}, fmt.Errorf("cannot represent infinity value of 0 ** y, where y < 0")
 	}
@@ -158,7 +158,7 @@ func (d Decimal) powExact(n *big.Int) (Decimal, error) {
 	if !exp.IsInt64() || exp.Int64() > math.MaxInt32 || exp.Int64() < math.MinInt32 {
 		return Decimal{}, errPowOutOfRange
 	}
-	return Decimal{new(big.Int).Exp(d.getValue(), n, nil), int32(exp.Int64())}, nil
+	return Decimal{value: new(big.Int).Exp(d.getValue(), n, nil), exp: int32(exp.Int64()), negZero: d.isNegZero() && n.Bit(0) == 1}, nil
 }
 
 // powNegInt returns d^-n for n > 0, rounded as described in PowWithPrecision.
@@ -525,7 +525,7 @@ func roundBounds(lo, hi *big.Int, scale int64, precision int32) (Decimal, bool) 
 	// with fewer than g digits hi rounds to 0, skip building 10^g for tiny results
 	if g <= dhi {
 		if q := roundHalfUp(hi, g); q.Sign() != 0 {
-			return Decimal{q, -precision}, q.Cmp(roundHalfUp(lo, g)) == 0
+			return Decimal{value: q, exp: -precision}, q.Cmp(roundHalfUp(lo, g)) == 0
 		}
 	}
 
@@ -535,7 +535,7 @@ func roundBounds(lo, hi *big.Int, scale int64, precision int32) (Decimal, bool) 
 		return Decimal{}, false
 	}
 	q := roundHalfUp(hi, g)
-	res := Decimal{q, int32(g - scale)}
+	res := Decimal{value: q, exp: int32(g - scale)}
 	if int64(Decimal{value: lo}.NumDigits()) == dhi {
 		return res, q.Cmp(roundHalfUp(lo, g)) == 0
 	}
@@ -617,7 +617,7 @@ func (d Decimal) Sqrt() (Decimal, error) {
 //	d, err := NewFromFloat(0.002342).SqrtRound(4)
 //	d.String() // output: "0.0484"
 func (d Decimal) SqrtRound(places int32) (Decimal, error) {
-	if d.Sign() < 0 {
+	if d.Sign() < 0 && !d.IsZero() {
 		return Decimal{}, fmt.Errorf("cannot represent imaginary value of sqrt(x), where x < 0")
 	}
 
@@ -633,7 +633,7 @@ func (d Decimal) SqrtRound(places int32) (Decimal, error) {
 	}
 	n.Sqrt(n)
 	n.Add(n, fiveInt).Quo(n, tenInt)
-	return Decimal{value: n, exp: -places}, nil
+	return Decimal{value: n, exp: -places, negZero: n.Sign() == 0 && d.isNegZero()}, nil
 }
 
 // Root returns the n-th root of d with DivisionPrecision digits after the decimal point, like Div.
@@ -661,7 +661,7 @@ func (d Decimal) RootRound(n int64, places int32) (Decimal, error) {
 	if n < 1 {
 		return Decimal{}, fmt.Errorf("cannot calculate the %d-th root, n must be at least 1", n)
 	}
-	if d.Sign() < 0 && n%2 == 0 {
+	if d.Sign() < 0 && !d.IsZero() && n%2 == 0 {
 		return Decimal{}, fmt.Errorf("cannot represent imaginary value of an even root of x, where x < 0")
 	}
 
@@ -685,7 +685,7 @@ func (d Decimal) RootRound(n int64, places int32) (Decimal, error) {
 	if d.Sign() < 0 {
 		r.Neg(r)
 	}
-	return Decimal{value: r, exp: -places}, nil
+	return Decimal{value: r, exp: -places, negZero: r.Sign() == 0 && d.Sign() < 0 && n%2 != 0}, nil
 }
 
 // ExpHullAbrham calculates the natural exponent of decimal (e to the power of d) using Hull-Abraham algorithm.
@@ -704,7 +704,7 @@ func (d Decimal) ExpHullAbrham(overallPrecision uint32) (Decimal, error) {
 	// Algorithm based on Variable precision exponential function.
 	// ACM Transactions on Mathematical Software by T. E. Hull & A. Abrham.
 	if d.IsZero() {
-		return Decimal{oneInt, 0}, nil
+		return Decimal{value: oneInt, exp: 0}, nil
 	}
 
 	currentPrecision := overallPrecision
@@ -726,7 +726,7 @@ func (d Decimal) ExpHullAbrham(overallPrecision uint32) (Decimal, error) {
 	// Return 1 if abs(d) small enough; this also avoids later over/underflow
 	overflowThreshold2 := New(9, -int32(currentPrecision)-1)
 	if d.Abs().Cmp(overflowThreshold2) <= 0 {
-		return Decimal{oneInt, 0}, nil
+		return Decimal{value: oneInt, exp: 0}, nil
 	}
 
 	// t is the smallest integer >= 0 such that the corresponding abs(d/k) < 1
@@ -736,9 +736,9 @@ func (d Decimal) ExpHullAbrham(overallPrecision uint32) (Decimal, error) {
 		t = 0
 	}
 
-	k := New(1, t)                                          // reduction factor
-	r := Decimal{new(big.Int).Set(d.getValue()), d.exp - t} // reduced argument
-	p := int32(currentPrecision) + t + 2                    // precision for calculating the sum
+	k := New(1, t)                                                      // reduction factor
+	r := Decimal{value: new(big.Int).Set(d.getValue()), exp: d.exp - t} // reduced argument
+	p := int32(currentPrecision) + t + 2                                // precision for calculating the sum
 
 	// Determine n, the number of therms for calculating sum
 	// use first Newton step (1.435p - 1.182) / log10(p/abs(r))
@@ -767,7 +767,7 @@ func (d Decimal) ExpHullAbrham(overallPrecision uint32) (Decimal, error) {
 	if expInt64 > math.MaxInt32 || expInt64 < math.MinInt32 {
 		panic(fmt.Sprintf("exponent %v overflows an int32!", expInt64))
 	}
-	res := Decimal{new(big.Int).Exp(sum.getValue(), big.NewInt(ki), nil), int32(expInt64)}
+	res := Decimal{value: new(big.Int).Exp(sum.getValue(), big.NewInt(ki), nil), exp: int32(expInt64)}
 
 	// Round to overallPrecision significant figures, at least 1. A raised currentPrecision only keeps
 	// the calculation precise, it doesn't add digits to the result.
@@ -801,7 +801,7 @@ func (d Decimal) ExpHullAbrham(overallPrecision uint32) (Decimal, error) {
 func (d Decimal) ExpTaylor(precision int32) (Decimal, error) {
 	// Note(mwoss): Implementation can be optimized by exclusively using big.Int API only
 	if d.IsZero() {
-		return Decimal{oneInt, 0}.Round(precision), nil
+		return Decimal{value: oneInt, exp: 0}.Round(precision), nil
 	}
 
 	var epsilon Decimal
@@ -872,11 +872,11 @@ func (d Decimal) ExpTaylor(precision int32) (Decimal, error) {
 //	d2, err := NewFromFloat(579.161).Ln(10)
 //	d2.String()  // output: "6.3615805046"
 func (d Decimal) Ln(precision int32) (Decimal, error) {
-	if d.IsNegative() {
-		return Decimal{}, fmt.Errorf("cannot calculate natural logarithm for negative decimals")
-	}
 	if d.IsZero() {
 		return Decimal{}, fmt.Errorf("cannot represent natural logarithm of 0, result: -infinity")
+	}
+	if d.IsNegative() {
+		return Decimal{}, fmt.Errorf("cannot calculate natural logarithm for negative decimals")
 	}
 
 	// d = m * 10^k with 1 <= m < 10, so ln(d) = ln(m) + k*ln(10). Both are computed with error bounds,

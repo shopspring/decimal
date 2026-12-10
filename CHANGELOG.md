@@ -1,3 +1,8 @@
+## Unreleased
+
+#### BUGFIXES
+- Preserve negative zero. `NewFromFloat(math.Copysign(0, -1))` (and `NewFromFloat32`, `NewFromFloatWithExponent`, `NewFromString("-0")`, `NewFromBigFloat` of a negative zero) now keeps its sign: `Sign()` returns -1, `Float64()` returns negative zero, and `String()` prints `-0`. A negative zero still compares equal to positive zero. `MarshalBinary` still stores it as positive zero, as its format has no sign bit for zero [#150](https://github.com/shopspring/decimal/issues/150)
+
 ## Decimal v1.6.0
 
 #### BEHAVIOR CHANGES

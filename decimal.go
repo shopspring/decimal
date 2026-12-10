@@ -771,10 +771,93 @@ func (d Decimal) Normalize() Decimal {
 	return Decimal{value: new(big.Int).Quo(v, pow10(zeros)), exp: d.exp + int32(zeros)}
 }
 
-// Div returns d / d2. If it doesn't divide exactly, the result will have
-// DivisionPrecision digits after the decimal point. Use DivRound to choose the precision per call.
+// maxExactDivPlaces caps the fractional digits Div will produce for an
+// exactly terminating quotient. It matches MaxDecodeExponent: beyond it,
+// Div falls back to rounding at DivisionPrecision instead of materializing
+// an arbitrarily long exact expansion (e.g. 1/2^100000).
+const maxExactDivPlaces = 10000
+
+// exactDivPrecision returns the number of fractional decimal digits needed
+// to represent d/d2 exactly, and whether d/d2 terminates within the
+// operand-derived bound. A reduced fraction terminates iff its
+// denominator has no prime factors other than 2 and 5; it then needs
+// max(v2, v5) fractional digits, where v2 and v5 are the exponents of 2
+// and 5 in the reduced denominator.
+//
+// The search is finitely bounded: stripping factors of 2 and 5 stops as
+// soon as the count exceeds maxExactDivPlaces, and exponents beyond that
+// magnitude are refused before Rat() can materialize 10^|exp|. Cost is
+// therefore O(operand size) in the worst case — never an unbounded
+// precision-expansion loop on non-terminating quotients.
+func (d Decimal) exactDivPrecision(d2 Decimal) (int32, bool) {
+	if d2.getValue().Sign() == 0 {
+		panic("decimal division by 0")
+	}
+	if d.getValue().Sign() == 0 {
+		return 0, true
+	}
+	// Operand-derived finite bound: a terminating expansion beyond this
+	// many fractional digits cannot be materialized cheaply, and Rat()
+	// would materialize 10^|exp|. Refuse huge exponents, as Float64 does.
+	limit := int64(maxExactDivPlaces)
+	if d.exp > maxExactDivPlaces || d.exp < -maxExactDivPlaces ||
+		d2.exp > maxExactDivPlaces || d2.exp < -maxExactDivPlaces {
+		return 0, false
+	}
+	denom := new(big.Int).Set(new(big.Rat).Quo(d.Rat(), d2.Rat()).Denom())
+	var places int64
+	for _, prime := range [2]int64{2, 5} {
+		var n int64
+		q, r := new(big.Int).QuoRem(denom, big.NewInt(prime), new(big.Int))
+		for r.Sign() == 0 {
+			denom.Set(q)
+			n++
+			if n > limit {
+				return 0, false
+			}
+			q, r = new(big.Int).QuoRem(denom, big.NewInt(prime), new(big.Int))
+		}
+		if n > places {
+			places = n
+		}
+	}
+	if denom.Cmp(oneInt) != 0 || places > limit {
+		return 0, false
+	}
+	return int32(places), true
+}
+
+// Div returns d / d2. If the quotient terminates exactly within
+// maxExactDivPlaces fractional digits it is returned exactly, even when
+// that needs more than DivisionPrecision digits; otherwise the result is
+// rounded to DivisionPrecision digits after the decimal point. Use
+// DivRound to choose the precision per call.
+//
+// A non-terminating quotient (e.g. 4/2.95 = 80/59) can never be represented
+// exactly at any finite precision, so arithmetic on its rounded Div result
+// is necessarily inexact (#189).
 func (d Decimal) Div(d2 Decimal) Decimal {
-	return d.DivRound(d2, int32(DivisionPrecision))
+	prec := int32(DivisionPrecision)
+	var bb big.Int
+	q, r := d.quoRem(d2, prec, &bb)
+	if r.getValue().Sign() == 0 {
+		// Exact at DivisionPrecision already; no rounding decision needed.
+		return q
+	}
+	if exactPrec, ok := d.exactDivPrecision(d2); ok && exactPrec > prec {
+		return d.DivRound(d2, exactPrec)
+	}
+	rv2 := new(big.Int).Abs(r.getValue())
+	rv2.Lsh(rv2, 1)
+	if rv2.CmpAbs(&bb) < 0 {
+		return q
+	}
+	if d.getValue().Sign()*d2.getValue().Sign() < 0 {
+		q.value.Sub(q.value, oneInt)
+	} else {
+		q.value.Add(q.value, oneInt)
+	}
+	return q
 }
 
 // QuoRem does division with remainder

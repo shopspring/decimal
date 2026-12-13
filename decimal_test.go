@@ -2214,6 +2214,32 @@ func TestDecimal_DivExactQuotientExponent(t *testing.T) {
 	if got.String() != "2" {
 		t.Errorf("expected exact quotient 2, got %s", got.String())
 	}
+	if exp := NewFromInt(4).DivRound(NewFromInt(2), 2).Exponent(); exp != -2 {
+		t.Errorf("expected DivRound exponent -2, got %d", exp)
+	}
+}
+
+func TestDecimal_DivInexactQuotientScale(t *testing.T) {
+	defer func(prec int, trim bool) {
+		DivisionPrecision, TrimTrailingZeros = prec, trim
+	}(DivisionPrecision, TrimTrailingZeros)
+	DivisionPrecision, TrimTrailingZeros = 2, false
+
+	for _, tc := range []struct {
+		x, y int64
+		want string
+	}{
+		{2, 21, `"0.10"`},
+		{1, 201, `"0.00"`},
+	} {
+		got, err := NewFromInt(tc.x).Div(NewFromInt(tc.y)).MarshalJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != tc.want {
+			t.Errorf("%d / %d: expected JSON %s, got %s", tc.x, tc.y, tc.want, got)
+		}
+	}
 }
 
 func TestDecimal_QuoRem(t *testing.T) {

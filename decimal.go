@@ -772,9 +772,11 @@ func (d Decimal) Normalize() Decimal {
 }
 
 // Div returns d / d2. If it doesn't divide exactly, the result will have
-// DivisionPrecision digits after the decimal point. Use DivRound to choose the precision per call.
+// DivisionPrecision digits after the decimal point. If the quotient is exact at
+// that precision, Div returns it normalized. Use DivRound to choose the precision
+// per call and keep the result's scale.
 func (d Decimal) Div(d2 Decimal) Decimal {
-	return d.DivRound(d2, int32(DivisionPrecision)).Normalize()
+	return d.divRound(d2, int32(DivisionPrecision), true)
 }
 
 // QuoRem does division with remainder
@@ -834,9 +836,17 @@ func (d Decimal) quoRem(d2 Decimal, precision int32, bb *big.Int) (Decimal, Deci
 //
 // Note that precision<0 is allowed as input.
 func (d Decimal) DivRound(d2 Decimal, precision int32) Decimal {
+	return d.divRound(d2, precision, false)
+}
+
+func (d Decimal) divRound(d2 Decimal, precision int32, normalizeExact bool) Decimal {
 	// quoRem already checks initialization
 	var bb big.Int
 	q, r := d.quoRem(d2, precision, &bb)
+	if normalizeExact && r.IsZero() {
+		return q.Normalize()
+	}
+
 	// the actual rounding decision is based on comparing r*10^precision and d2/2,
 	// which is comparing 2*|r.value| and |bb|
 	var rv2 big.Int

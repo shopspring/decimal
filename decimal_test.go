@@ -3808,6 +3808,135 @@ func TestDecimal_ExpHullAbrham(t *testing.T) {
 	}
 }
 
+func TestDecimal_ExpHullAbrham_smallInputs(t *testing.T) {
+	oldTrim := TrimTrailingZeros
+	TrimTrailingZeros = false
+	defer func() { TrimTrailingZeros = oldTrim }()
+
+	for _, testCase := range []struct {
+		Dec              string
+		OverallPrecision uint32
+		ExpectedDec      string
+	}{
+		{"0", 0, "1"},
+		{"0.00", 6, "1"},
+		{"-0.05", 0, "1"},
+		{"-0.051", 0, "1"},
+		{"-0.06", 0, "0.9"},
+		{"0.09", 0, "1"},
+		{"-0.049", 1, "1"},
+		{"-0.05", 1, "1"},
+		{"-0.051", 1, "1"},
+		{"-0.052", 1, "0.9"},
+		{"-0.09", 1, "0.9"},
+		{"0.05", 1, "1"},
+		{"0.09", 1, "1"},
+		{"-0.0049", 2, "1"},
+		{"-0.005", 2, "1"},
+		{"-0.0051", 2, "0.99"},
+		{"-0.008", 2, "0.99"},
+		{"-0.0080", 2, "0.99"},
+		{"0.005", 2, "1"},
+		{"0.009", 2, "1"},
+		{"-0.00049", 3, "1"},
+		{"-0.0005", 3, "1"},
+		{"-0.00051", 3, "0.999"},
+		{"0.0005", 3, "1"},
+		{"0.0009", 3, "1"},
+		{"-0.00008", 4, "0.9999"},
+		{"-0.00000049", 6, "1"},
+		{"-0.0000005", 6, "1"},
+		{"-0.00000051", 6, "0.999999"},
+		{"0.0000005", 6, "1"},
+		{"0.0000009", 6, "1"},
+		{"-0.051293", 0, "1"},
+		{"-0.0513", 0, "0.9"},
+		{"-0.051293", 1, "1"},
+		{"-0.0513", 1, "0.9"},
+		{"-0.0513000", 1, "0.9"},
+		{"-0.05100", 1, "1"},
+		{"-0.005014", 2, "0.99"},
+		{"-0.00050049", 3, "0.999"},
+		// Adjacent decimal inputs bracketing -ln(1 - 0.5*10^-p),
+		// checked against a 150-digit exponential oracle.
+		{"-0.0512932943875505334261961442546872384392223616", 1, "1"},
+		{"-0.0512932943875505334261961442546872384392223617", 1, "0.9"},
+		{"-0.00501254182354428204309373895836778138659783104", 2, "1"},
+		{"-0.00501254182354428204309373895836778138659783105", 2, "0.99"},
+		{"-0.000500125041682297919271949893260266351453209785", 3, "1"},
+		{"-0.000500125041682297919271949893260266351453209786", 3, "0.999"},
+		{"-0.000000500000125000041666682291672916669270834449405", 6, "1"},
+		{"-0.000000500000125000041666682291672916669270834449406", 6, "0.999999"},
+		{"-0.00000000000000000000500000000000000000001250000000000000000004166", 20, "1"},
+		{"-0.00000000000000000000500000000000000000001250000000000000000004167", 20, "0.99999999999999999999"},
+	} {
+		d := RequireFromString(testCase.Dec)
+		expected := RequireFromString(testCase.ExpectedDec)
+		got, err := d.ExpHullAbrham(testCase.OverallPrecision)
+		if err != nil {
+			t.Errorf("exp(%s).ExpHullAbrham(%d): %v", testCase.Dec, testCase.OverallPrecision, err)
+			continue
+		}
+		if got.Cmp(expected) != 0 {
+			t.Errorf("exp(%s).ExpHullAbrham(%d) = %s, want %s", testCase.Dec, testCase.OverallPrecision, got, expected)
+		}
+		if testCase.ExpectedDec == "1" && (got.Exponent() != 0 || got.Coefficient().Cmp(big.NewInt(1)) != 0 || got.String() != "1") {
+			t.Errorf("exp(%s).ExpHullAbrham(%d) = %s (coefficient %s, exponent %d), want canonical 1", testCase.Dec, testCase.OverallPrecision, got, got.Coefficient(), got.Exponent())
+		}
+	}
+}
+
+func TestDecimal_ExpHullAbrham_precisionWrap(t *testing.T) {
+	if got, err := NewFromInt(-6).ExpHullAbrham(math.MaxUint32); err == nil || err.Error() != "precision out of range" {
+		t.Errorf("ExpHullAbrham(MaxUint32) = %s, %v; want precision range error", got, err)
+	}
+	if got, err := New(0, -5).ExpHullAbrham(math.MaxUint32); err != nil || got.Exponent() != 0 || !got.Equal(NewFromInt(1)) {
+		t.Errorf("exp(0).ExpHullAbrham(MaxUint32) = %s, %v; want canonical 1", got, err)
+	}
+}
+
+func TestDecimal_ExpHullAbrham_precisionRange(t *testing.T) {
+	// These precisions cannot accommodate the working exponent, even
+	// though some of them fit in int32. Reject before allocating coefficients.
+	for _, precision := range []uint32{math.MaxInt32 + 1, math.MaxInt32, math.MaxInt32 - 1, math.MaxInt32 - 2} {
+		if _, err := NewFromInt(-6).ExpHullAbrham(precision); err == nil || err.Error() != "precision out of range" {
+			t.Errorf("exp(-6).ExpHullAbrham(%d): %v, want precision range error", precision, err)
+		}
+	}
+	// The adjacent representable working precision reaches the existing
+	// iteration limit instead of wrapping or constructing huge coefficients.
+	if _, err := NewFromInt(-6).ExpHullAbrham(math.MaxInt32 - 3); err == nil || err.Error() != "exact value cannot be calculated in <=ExpMaxIterations iterations" {
+		t.Errorf("exp(-6).ExpHullAbrham(MaxInt32-3): %v, want iteration limit error", err)
+	}
+
+	// Raising the working precision for large inputs must also be checked.
+	oldMax := ExpMaxIterations
+	ExpMaxIterations = math.MaxInt32
+	defer func() { ExpMaxIterations = oldMax }()
+	d := NewFromInt(23 * int64(math.MaxInt32-1))
+	if _, err := d.ExpHullAbrham(1); err == nil || err.Error() != "precision out of range" {
+		t.Errorf("exp(%s).ExpHullAbrham(1): %v, want precision range error", d, err)
+	}
+}
+
+func TestDecimal_ExpHullAbrham_smallInputsIterationLimit(t *testing.T) {
+	oldMax := ExpMaxIterations
+	ExpMaxIterations = 2
+	defer func() { ExpMaxIterations = oldMax }()
+
+	got, err := RequireFromString("-0.051").ExpHullAbrham(1)
+	if err != nil || got.Exponent() != 0 || !got.Equal(NewFromInt(1)) {
+		t.Errorf("exp(-0.051).ExpHullAbrham(1) = %s, %v; want canonical 1 with ExpMaxIterations=2", got, err)
+	}
+	got, err = RequireFromString("-0.09").ExpHullAbrham(1)
+	if err != nil || !got.Equal(RequireFromString("0.9")) {
+		t.Errorf("exp(-0.09).ExpHullAbrham(1) = %s, %v; want 0.9 with ExpMaxIterations=2", got, err)
+	}
+	if _, err := RequireFromString("-0.051293").ExpHullAbrham(1); err == nil {
+		t.Error("expected iteration limit error for inconclusive bounds with ExpMaxIterations=2")
+	}
+}
+
 // ExpHullAbrham is documented to return overallPrecision significant figures.
 // It used to round the result to overallPrecision decimal places whenever the
 // result was < 1, discarding the leading-zero positions, so every sufficiently

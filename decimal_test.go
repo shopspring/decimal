@@ -5226,3 +5226,9 @@ func TestRoundingExponentNormalization(t *testing.T) {
 		}
 	}
 }
+
+func ExampleOne() {
+	rate := RequireFromString("0.05")
+	fmt.Println(One.Add(rate))
+	// Output: 1.05
+}

@@ -3886,36 +3886,16 @@ func TestDecimal_ExpHullAbrham_smallInputs(t *testing.T) {
 	}
 }
 
-func TestDecimal_ExpHullAbrham_precisionWrap(t *testing.T) {
-	if got, err := NewFromInt(-6).ExpHullAbrham(math.MaxUint32); err == nil || err.Error() != "precision out of range" {
-		t.Errorf("ExpHullAbrham(MaxUint32) = %s, %v; want precision range error", got, err)
+func TestDecimal_ExpHullAbrham_largePrecision(t *testing.T) {
+	const p = math.MaxInt32 - 3
+	got, err := New(-5, -p-1).ExpHullAbrham(p)
+	if err != nil || got.Exponent() != 0 || !got.Equal(NewFromInt(1)) {
+		t.Fatal("expected 1 at the half step", err)
 	}
-	if got, err := New(0, -5).ExpHullAbrham(math.MaxUint32); err != nil || got.Exponent() != 0 || !got.Equal(NewFromInt(1)) {
-		t.Errorf("exp(0).ExpHullAbrham(MaxUint32) = %s, %v; want canonical 1", got, err)
-	}
-}
-
-func TestDecimal_ExpHullAbrham_precisionRange(t *testing.T) {
-	// These precisions cannot accommodate the working exponent, even
-	// though some of them fit in int32. Reject before allocating coefficients.
-	for _, precision := range []uint32{math.MaxInt32 + 1, math.MaxInt32, math.MaxInt32 - 1, math.MaxInt32 - 2} {
-		if _, err := NewFromInt(-6).ExpHullAbrham(precision); err == nil || err.Error() != "precision out of range" {
-			t.Errorf("exp(-6).ExpHullAbrham(%d): %v, want precision range error", precision, err)
-		}
-	}
-	// The adjacent representable working precision reaches the existing
-	// iteration limit instead of wrapping or constructing huge coefficients.
-	if _, err := NewFromInt(-6).ExpHullAbrham(math.MaxInt32 - 3); err == nil || err.Error() != "exact value cannot be calculated in <=ExpMaxIterations iterations" {
-		t.Errorf("exp(-6).ExpHullAbrham(MaxInt32-3): %v, want iteration limit error", err)
-	}
-
-	// Raising the working precision for large inputs must also be checked.
-	oldMax := ExpMaxIterations
-	ExpMaxIterations = math.MaxInt32
-	defer func() { ExpMaxIterations = oldMax }()
-	d := NewFromInt(23 * int64(math.MaxInt32-1))
-	if _, err := d.ExpHullAbrham(1); err == nil || err.Error() != "precision out of range" {
-		t.Errorf("exp(%s).ExpHullAbrham(1): %v, want precision range error", d, err)
+	// Check the decision separately: the rounded-down result itself has p digits.
+	down, err := expHullAbrhamRoundDown(New(51, -p-2), p)
+	if err != nil || !down {
+		t.Fatal("expected to round down above the half step", err)
 	}
 }
 

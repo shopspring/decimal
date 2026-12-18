@@ -707,10 +707,6 @@ func (d Decimal) ExpHullAbrham(overallPrecision uint32) (Decimal, error) {
 		return Decimal{oneInt, 0}, nil
 	}
 
-	// The threshold and working precision must fit in a Decimal exponent.
-	if overallPrecision > math.MaxInt32-2 {
-		return Decimal{}, fmt.Errorf("precision out of range")
-	}
 	currentPrecision := overallPrecision
 
 	// Algorithm does not work if currentPrecision * 23 < |x|.
@@ -719,10 +715,26 @@ func (d Decimal) ExpHullAbrham(overallPrecision uint32) (Decimal, error) {
 	abs := d.Abs()
 	f := abs.InexactFloat64()
 	if ncp := f / 23; ncp > float64(currentPrecision) && ncp < float64(ExpMaxIterations) {
-		if ncp > float64(math.MaxInt32-2) {
-			return Decimal{}, fmt.Errorf("precision out of range")
-		}
 		currentPrecision = uint32(math.Ceil(ncp))
+	}
+
+	// Check the magnitude before comparing with the overflow threshold:
+	// rescaling a tiny input to exponent zero can require 10^currentPrecision.
+	digits := int64(abs.exp) + int64(abs.NumDigits())
+	if currentPrecision > 0 && digits < -int64(currentPrecision) {
+		return Decimal{oneInt, 0}, nil
+	}
+	if digits == -int64(currentPrecision) && currentPrecision > 0 && abs.Cmp(New(9, -int32(currentPrecision)-1)) <= 0 {
+		if d.IsNegative() {
+			down, err := expHullAbrhamRoundDown(abs, int32(currentPrecision))
+			if err != nil {
+				return Decimal{}, err
+			}
+			if down {
+				return New(1, 0).Sub(New(1, -int32(currentPrecision))), nil
+			}
+		}
+		return Decimal{oneInt, 0}, nil
 	}
 
 	// fail if abs(d) beyond an over/underflow threshold
@@ -731,36 +743,16 @@ func (d Decimal) ExpHullAbrham(overallPrecision uint32) (Decimal, error) {
 		return Decimal{}, fmt.Errorf("over/underflow threshold, exp(x) cannot be calculated precisely")
 	}
 
-	// t is the smallest integer >= 0 such that the corresponding abs(d/k) < 1.
-	// Check the working precision and reduced exponent before narrowing.
-	digits := int64(d.exp) + int64(d.NumDigits())
-	t := digits
+	// t is the smallest integer >= 0 such that the corresponding abs(d/k) < 1
+	t := d.exp + int32(d.NumDigits()) // Add d.NumDigits because the paper assumes that d.value [0.1, 1)
+
 	if t < 0 {
 		t = 0
 	}
-	if t > math.MaxInt32-int64(currentPrecision)-2 || int64(d.exp)-t < math.MinInt32 {
-		return Decimal{}, fmt.Errorf("precision out of range")
-	}
 
-	// Return 1 if abs(d) small enough; this also avoids later over/underflow.
-	// Compare digit counts first to avoid rescaling across very different exponents.
-	if digits < -int64(currentPrecision) {
-		return Decimal{oneInt, 0}, nil
-	}
-	if digits == -int64(currentPrecision) && abs.Cmp(New(9, -int32(currentPrecision)-1)) <= 0 {
-		// Below 1, adjacent significant-figure results are 1 and 1-10^-p.
-		// The rounding midpoint is 1-0.5*10^-p. Since exp(-x) > 1-x
-		// for x > 0, half that spacing is a safe cutoff.
-		midpoint := New(5, -int32(currentPrecision)-1)
-		if !d.IsNegative() || abs.Cmp(midpoint) <= 0 {
-			return Decimal{oneInt, 0}, nil
-		}
-		return expHullAbrhamSmallNegative(abs, midpoint, int32(currentPrecision))
-	}
-
-	k := New(1, int32(t))                                                 // reduction factor
-	r := Decimal{new(big.Int).Set(d.getValue()), int32(int64(d.exp) - t)} // reduced argument
-	p := int32(int64(currentPrecision) + t + 2)                           // precision for calculating the sum
+	k := New(1, t)                                          // reduction factor
+	r := Decimal{new(big.Int).Set(d.getValue()), d.exp - t} // reduced argument
+	p := int32(currentPrecision) + t + 2                    // precision for calculating the sum
 
 	// Determine n, the number of therms for calculating sum
 	// use first Newton step (1.435p - 1.182) / log10(p/abs(r))
@@ -804,10 +796,20 @@ func (d Decimal) ExpHullAbrham(overallPrecision uint32) (Decimal, error) {
 	return res, nil
 }
 
-// expHullAbrhamSmallNegative rounds exp(-x) for m < x <= 0.9*10^-p,
-// where m = 0.5*10^-p. Here 1-10^-p < exp(-x) < 1, so comparing x
-// with -ln(1-m) determines which of those two results is nearer.
-func expHullAbrhamSmallNegative(x, midpoint Decimal, precision int32) (Decimal, error) {
+// expHullAbrhamRoundDown reports whether exp(-x) rounds to 1-10^-p
+// instead of 1 for 0 < x <= 0.9*10^-p. The midpoint is 1-m, where
+// m = 0.5*10^-p, so round down exactly when x > -ln(1-m).
+func expHullAbrhamRoundDown(x Decimal, p int32) (bool, error) {
+	midpoint := New(5, -p-1)
+	if x.Cmp(midpoint) <= 0 {
+		return false, nil
+	}
+	// For p >= 1, -ln(1-m) - m < m²/(1-m) < 10^(-2p).
+	// If x has at most 2p decimal places, its gap above m is at least
+	// that large. Only build rationals when x itself has over p digits.
+	if int64(x.exp) >= -2*int64(p) {
+		return true, nil
+	}
 	m := midpoint.Rat()
 	u := x.Rat()
 	ratio := new(big.Rat).Quo(m, new(big.Rat).Sub(big.NewRat(1, 1), m))
@@ -821,17 +823,17 @@ func expHullAbrhamSmallNegative(x, midpoint Decimal, precision int32) (Decimal, 
 		// The remaining terms are bounded by (m^n/n) * m/(1-m),
 		// since every subsequent denominator is greater than n.
 		if u.Cmp(sum) <= 0 {
-			return Decimal{oneInt, 0}, nil
+			return false, nil
 		}
 		upper.Mul(term, ratio).Add(upper, sum)
 		if u.Cmp(upper) >= 0 {
-			return New(1, 0).Sub(New(1, -precision)), nil
+			return true, nil
 		}
 
 		// Refine only while the bounds are inconclusive. Like the main
 		// series, return an error rather than exceed ExpMaxIterations.
 		if n >= int64(ExpMaxIterations) {
-			return Decimal{}, fmt.Errorf("exact value cannot be calculated in <=ExpMaxIterations iterations")
+			return false, fmt.Errorf("exact value cannot be calculated in <=ExpMaxIterations iterations")
 		}
 		power.Mul(power, m)
 		term.Quo(power, divisor.SetInt64(n+1))

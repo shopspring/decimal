@@ -119,6 +119,10 @@ var MaxDecodeExponent = 10000
 // Zero should never be compared with == or != directly, please use decimal.Equal or decimal.Cmp instead.
 var Zero = Decimal{}
 
+// One is the decimal value 1. Treat it as read-only.
+// Use Equal or Cmp to compare values, since == compares internal pointers.
+var One = New(1, 0)
+
 // Decimal represents a fixed-point decimal. It is immutable.
 // number = value * 10 ^ exp
 type Decimal struct {

@@ -3,10 +3,12 @@ package decimal
 import (
 	"database/sql/driver"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
 	"reflect"
+	"strings"
 )
 
 // UnmarshalJSON implements the json.Unmarshaler interface.
@@ -15,7 +17,18 @@ func (d *Decimal) UnmarshalJSON(decimalBytes []byte) error {
 		return nil
 	}
 
-	decimal, err := NewFromString(unquoteIfQuoted(string(decimalBytes)))
+	value := string(decimalBytes)
+	if len(value) > 0 && value[0] == '"' && strings.Contains(value, `\`) {
+		// Decode JSON escapes only when needed, e.g. \u2212 for a minus sign.
+		var decoded string
+		if err := json.Unmarshal(decimalBytes, &decoded); err != nil {
+			return err
+		}
+		value = decoded
+	} else {
+		value = unquoteIfQuoted(value)
+	}
+	decimal, err := NewFromString(value)
 	*d = decimal
 	if err != nil {
 		return fmt.Errorf("error decoding string '%s': %s", string(decimalBytes), err)

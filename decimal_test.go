@@ -907,6 +907,33 @@ func TestJSON(t *testing.T) {
 	}
 }
 
+func TestUnmarshalJSONEscapedNumber(t *testing.T) {
+	// A JSON encoder may escape the Unicode minus sign as ASCII.
+	for _, input := range []string{`"−12.50"`, `"\u221212.50"`, `"\u002d12\u002e50"`} {
+		var d Decimal
+		if err := json.Unmarshal([]byte(input), &d); err != nil {
+			t.Errorf("unmarshaling %s: %v", input, err)
+		} else if d.String() != "-12.5" || d.Exponent() != -2 {
+			t.Errorf("unmarshaling %s: got %s with exponent %d", input, d, d.Exponent())
+		}
+	}
+	// A literal backslash followed by u0031 is not a digit.
+	var d Decimal
+	if err := json.Unmarshal([]byte(`"\\u0031"`), &d); err == nil {
+		t.Error("expected a literal backslash to be rejected")
+	}
+}
+
+func TestNullDecimalJSONEscapes(t *testing.T) {
+	var d NullDecimal
+	if err := json.Unmarshal([]byte(`"1\u002e5"`), &d); err != nil || !d.Valid || d.Decimal.String() != "1.5" {
+		t.Fatalf("expected valid 1.5, got %+v, err: %v", d, err)
+	}
+	if err := json.Unmarshal([]byte(`"1\u00202"`), &d); err == nil || d.Valid {
+		t.Errorf("expected an error and invalid decimal for an embedded space, got %+v, err: %v", d, err)
+	}
+}
+
 func TestUnmarshalJSONNull(t *testing.T) {
 	var doc struct {
 		Amount Decimal `json:"amount"`

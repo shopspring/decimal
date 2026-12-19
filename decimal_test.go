@@ -3074,6 +3074,10 @@ func TestDecimal_UnmarshalBSONValue(t *testing.T) {
 		{"double NaN", bsonTypeDouble, "000000000000f87f"},
 		{"double +Infinity", bsonTypeDouble, "000000000000f07f"},
 		{"string abc", bsonTypeString, "0400000061626300"},
+		{"string missing terminator", bsonTypeString, "04000000313233"},
+		{"string with nonzero terminator", bsonTypeString, "04000000312e3530"},
+		{"string length too short", bsonTypeString, "03000000312e3500"},
+		{"string length too long", bsonTypeString, "05000000312e3500"},
 		{"boolean", 0x08, "01"},
 	} {
 		if err := new(Decimal).UnmarshalBSONValue(c.typ, mustDecodeHex(t, c.hex)); err == nil {

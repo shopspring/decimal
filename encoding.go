@@ -254,7 +254,11 @@ func (d *Decimal) UnmarshalBSONValue(typ byte, data []byte) error {
 	case typ == bsonTypeDecimal128 && len(data) == 16:
 		*d, err = decodeDecimal128(data)
 	case typ == bsonTypeString && len(data) >= 5:
-		// int32 length, the string, then a NUL byte
+		// The signed length includes the trailing NUL, but not the length itself.
+		size := int32(binary.LittleEndian.Uint32(data))
+		if int(size) != len(data)-4 || data[len(data)-1] != 0 {
+			return fmt.Errorf("invalid BSON string length or terminator")
+		}
 		*d, err = NewFromString(string(data[4 : len(data)-1]))
 	case typ == bsonTypeDouble && len(data) == 8:
 		f := math.Float64frombits(binary.LittleEndian.Uint64(data))

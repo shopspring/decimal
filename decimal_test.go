@@ -5226,3 +5226,39 @@ func TestRoundingExponentNormalization(t *testing.T) {
 		}
 	}
 }
+
+func TestTrigLargeAngles(t *testing.T) {
+	// Reference values computed at 200 decimal digits with mpmath.
+	for _, tc := range []struct {
+		x             string
+		sin, cos, tan float64
+	}{
+		{"1e8", 0.931639027109726, -0.36338508935569055, -2.563778906728377},
+		{"1e18", -0.9929693207404051, 0.11837199021871073, -8.388549680593688},
+		{"1000000000000000000.25", -0.9328146101980132, 0.36035663307497026, -2.588587317619726},
+		{"1e19", -0.9270631660486504, -0.37490516955071783, 2.4727937658465274},
+		{"1e100", -0.3723761236612767, -0.9280819050746553, 0.40123196199081435},
+		{"1000000000000000003.02294246902335496274608728359006", 1, 5.791620042800629e-33, 1.726632604711469e32},
+	} {
+		for _, sign := range []float64{1, -1} {
+			x := RequireFromString(tc.x)
+			if sign < 0 {
+				x = x.Neg()
+			}
+			for _, fn := range []struct {
+				name string
+				got  Decimal
+				want float64
+			}{
+				{"Sin", x.Sin(), sign * tc.sin},
+				{"Cos", x.Cos(), tc.cos},
+				{"Tan", x.Tan(), sign * tc.tan},
+			} {
+				got := fn.got.InexactFloat64()
+				if math.Abs(got-fn.want) > 1e-14*math.Abs(fn.want) {
+					t.Errorf("%s(%s) = %g, want %g", fn.name, x, got, fn.want)
+				}
+			}
+		}
+	}
+}

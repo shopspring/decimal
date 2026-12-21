@@ -978,6 +978,64 @@ func (d Decimal) satan() Decimal {
 	return pi.Div(New(4, 0)).Add((d.Sub(New(1, 0)).Div(d.Add(New(1, 0)))).xatan()).Add(New(5, -1).Mul(Morebits))
 }
 
+// reduceAngle writes a non-negative angle as j*pi/4 + z modulo 2*pi,
+// with j even and |z| <= pi/4.
+func reduceAngle(d Decimal) (int64, Decimal) {
+	// Beyond eight integer digits, the 16-digit constants lose at least
+	// half their precision to cancellation.
+	digits := int64(d.NumDigits()) + int64(d.exp)
+	if digits <= 8 {
+		j := d.Mul(m4PI).IntPart()
+		if j&1 == 1 {
+			j++
+		}
+		y := NewFromInt(j)
+		return j & 7, d.Sub(y.Mul(pi4A)).Sub(y.Mul(pi4B)).Sub(y.Mul(pi4C))
+	}
+
+	// Compute pi/4 with Machin's formula. Scaling by the size of d
+	// compensates for the multiplication of the error by the quotient.
+	for places := int64(32); ; places *= 2 {
+		scale := digits + places
+		unit := pow10(scale)
+		quarter := atanInvScaled(5, unit)
+		quarter.Lsh(quarter, 2).Sub(quarter, atanInvScaled(239, unit))
+		half := new(big.Int).Lsh(quarter, 1)
+
+		// Divide by pi/2, rounding to the nearest quadrant. Only the
+		// bottom two bits of the quotient are needed, even for huge d.
+		var x, q, r big.Int
+		if shift := scale + int64(d.exp); shift >= 0 {
+			x.Mul(d.getValue(), pow10(shift))
+		} else {
+			x.Quo(d.getValue(), pow10(-shift))
+		}
+		q.QuoRem(x.Add(&x, quarter), half, &r)
+		r.Sub(&r, quarter)
+
+		// Each arctangent term costs at most one unit of truncation
+		// error, amplified by the quotient. Keep 26 digits beyond
+		// its size (16 for the polynomials and 10 guard digits).
+		// Near a pole of Tan this can require another pass.
+		if r.CmpAbs(pow10(digits+26)) >= 0 {
+			r.Quo(&r, pow10(digits))
+			return int64(2*q.Bit(0) + 4*q.Bit(1)), Decimal{value: &r, exp: -int32(places)}
+		}
+	}
+}
+
+// atanInvScaled sums scale * (1/n - 1/(3*n^3) + 1/(5*n^5) - ...).
+func atanInvScaled(n int64, scale *big.Int) *big.Int {
+	p := new(big.Int).Quo(scale, big.NewInt(n))
+	step := big.NewInt(-n * n)
+	var sum, term, divisor big.Int
+	for k := int64(1); p.Sign() != 0; k += 2 {
+		sum.Add(&sum, term.Quo(p, divisor.SetInt64(k)))
+		p.Quo(p, step)
+	}
+	return &sum
+}
+
 // sin coefficients
 var _sin = [...]Decimal{
 	NewFromFloat(1.58962301576546568060e-10), // 0x3de5d8fd1fd19ccd
@@ -989,9 +1047,8 @@ var _sin = [...]Decimal{
 }
 
 // Sin returns the sine of the radian argument x.
+// For large angles, reducing the argument takes more work as the number of integer digits grows.
 func (d Decimal) Sin() Decimal {
-	PI4A, PI4B, PI4C, M4PI := pi4A, pi4B, pi4C, m4PI
-
 	if d.IsZero() {
 		return d
 	}
@@ -1002,24 +1059,16 @@ func (d Decimal) Sin() Decimal {
 		sign = true
 	}
 
-	j := d.Mul(M4PI).IntPart()    // integer part of x/(Pi/4), as integer for tests on the phase angle
-	y := NewFromFloat(float64(j)) // integer part of x/(Pi/4), as float
-
-	// map zeros to origin
-	if j&1 == 1 {
-		j++
-		y = y.Add(New(1, 0))
-	}
-	j &= 7 // octant modulo 2Pi radians (360 degrees)
+	j, z := reduceAngle(d)
 	// reflect in x axis
 	if j > 3 {
 		sign = !sign
 		j -= 4
 	}
-	z := d.Sub(y.Mul(PI4A)).Sub(y.Mul(PI4B)).Sub(y.Mul(PI4C)) // Extended precision modular arithmetic
 	zz := z.Mul(z)
 
-	if j == 1 || j == 2 {
+	var y Decimal
+	if j == 2 {
 		w := zz.Mul(zz).Mul(_cos[0].Mul(zz).Add(_cos[1]).Mul(zz).Add(_cos[2]).Mul(zz).Add(_cos[3]).Mul(zz).Add(_cos[4]).Mul(zz).Add(_cos[5]))
 		y = New(1, 0).Sub(New(5, -1).Mul(zz)).Add(w)
 	} else {
@@ -1041,26 +1090,15 @@ var _cos = [...]Decimal{
 	NewFromFloat(4.16666666666665929218e-2),   // 0x3fa555555555554b
 }
 
-// Cos returns the cosine of the radian argument x.
+// Cos returns the cosine of the radian argument x. See Sin for the cost of large angles.
 func (d Decimal) Cos() Decimal {
-
-	PI4A, PI4B, PI4C, M4PI := pi4A, pi4B, pi4C, m4PI
-
 	// make argument positive
 	sign := false
 	if d.IsNegative() {
 		d = d.Neg()
 	}
 
-	j := d.Mul(M4PI).IntPart()    // integer part of x/(Pi/4), as integer for tests on the phase angle
-	y := NewFromFloat(float64(j)) // integer part of x/(Pi/4), as float
-
-	// map zeros to origin
-	if j&1 == 1 {
-		j++
-		y = y.Add(New(1, 0))
-	}
-	j &= 7 // octant modulo 2Pi radians (360 degrees)
+	j, z := reduceAngle(d)
 	// reflect in x axis
 	if j > 3 {
 		sign = !sign
@@ -1070,10 +1108,10 @@ func (d Decimal) Cos() Decimal {
 		sign = !sign
 	}
 
-	z := d.Sub(y.Mul(PI4A)).Sub(y.Mul(PI4B)).Sub(y.Mul(PI4C)) // Extended precision modular arithmetic
 	zz := z.Mul(z)
 
-	if j == 1 || j == 2 {
+	var y Decimal
+	if j == 2 {
 		y = z.Add(z.Mul(zz).Mul(_sin[0].Mul(zz).Add(_sin[1]).Mul(zz).Add(_sin[2]).Mul(zz).Add(_sin[3]).Mul(zz).Add(_sin[4]).Mul(zz).Add(_sin[5])))
 	} else {
 		w := zz.Mul(zz).Mul(_cos[0].Mul(zz).Add(_cos[1]).Mul(zz).Add(_cos[2]).Mul(zz).Add(_cos[3]).Mul(zz).Add(_cos[4]).Mul(zz).Add(_cos[5]))
@@ -1098,11 +1136,8 @@ var _tanQ = [...]Decimal{
 	NewFromFloat(-5.38695755929454629881e+7), // 0xc189afe03cbe5a31
 }
 
-// Tan returns the tangent of the radian argument x.
+// Tan returns the tangent of the radian argument x. See Sin for the cost of large angles.
 func (d Decimal) Tan() Decimal {
-
-	PI4A, PI4B, PI4C, M4PI := pi4A, pi4B, pi4C, m4PI
-
 	if d.IsZero() {
 		return d
 	}
@@ -1114,16 +1149,8 @@ func (d Decimal) Tan() Decimal {
 		sign = true
 	}
 
-	j := d.Mul(M4PI).IntPart()    // integer part of x/(Pi/4), as integer for tests on the phase angle
-	y := NewFromFloat(float64(j)) // integer part of x/(Pi/4), as float
-
-	// map zeros to origin
-	if j&1 == 1 {
-		j++
-		y = y.Add(New(1, 0))
-	}
-
-	z := d.Sub(y.Mul(PI4A)).Sub(y.Mul(PI4B)).Sub(y.Mul(PI4C)) // Extended precision modular arithmetic
+	j, z := reduceAngle(d)
+	var y Decimal
 	zz := z.Mul(z)
 
 	if zz.GreaterThan(New(1, -14)) {

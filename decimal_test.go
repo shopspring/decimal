@@ -2206,6 +2206,59 @@ func TestDecimal_Div(t *testing.T) {
 	}
 }
 
+func TestDecimal_DivExactQuotientExponent(t *testing.T) {
+	got := RequireFromString("4").Div(RequireFromString("2"))
+	if got.Exponent() != 0 {
+		t.Errorf("expected exact quotient exponent 0, got %d", got.Exponent())
+	}
+	if got.String() != "2" {
+		t.Errorf("expected exact quotient 2, got %s", got.String())
+	}
+	if exp := NewFromInt(4).DivRound(NewFromInt(2), 2).Exponent(); exp != -2 {
+		t.Errorf("expected DivRound exponent -2, got %d", exp)
+	}
+}
+
+func TestDecimal_DivExactQuotientKeepsIntegerZeros(t *testing.T) {
+	for _, tc := range []struct {
+		x, y, coef string
+		exp        int32
+	}{
+		{"100", "2", "50", 0},
+		{"3000", "2", "1500", 0},
+		{"1", "4", "25", -2},
+		{"0", "5", "0", 0},
+	} {
+		got := RequireFromString(tc.x).Div(RequireFromString(tc.y))
+		if got.Coefficient().String() != tc.coef || got.Exponent() != tc.exp {
+			t.Errorf("%s / %s: got %se%d, want %se%d", tc.x, tc.y, got.Coefficient(), got.Exponent(), tc.coef, tc.exp)
+		}
+	}
+}
+
+func TestDecimal_DivInexactQuotientScale(t *testing.T) {
+	defer func(prec int, trim bool) {
+		DivisionPrecision, TrimTrailingZeros = prec, trim
+	}(DivisionPrecision, TrimTrailingZeros)
+	DivisionPrecision, TrimTrailingZeros = 2, false
+
+	for _, tc := range []struct {
+		x, y int64
+		want string
+	}{
+		{2, 21, `"0.10"`},
+		{1, 201, `"0.00"`},
+	} {
+		got, err := NewFromInt(tc.x).Div(NewFromInt(tc.y)).MarshalJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != tc.want {
+			t.Errorf("%d / %d: expected JSON %s, got %s", tc.x, tc.y, tc.want, got)
+		}
+	}
+}
+
 func TestDecimal_QuoRem(t *testing.T) {
 	type Inp4 struct {
 		d   string

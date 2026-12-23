@@ -773,8 +773,8 @@ func (d Decimal) Normalize() Decimal {
 
 // Div returns d / d2. If it doesn't divide exactly, the result will have
 // DivisionPrecision digits after the decimal point. If the quotient is exact at
-// that precision, Div returns it normalized. Use DivRound to choose the precision
-// per call and keep the result's scale.
+// that precision, trailing zeros after the decimal point are dropped. Use DivRound
+// to choose the precision per call and keep the result's scale.
 func (d Decimal) Div(d2 Decimal) Decimal {
 	return d.divRound(d2, int32(DivisionPrecision), true)
 }
@@ -844,7 +844,11 @@ func (d Decimal) divRound(d2 Decimal, precision int32, normalizeExact bool) Deci
 	var bb big.Int
 	q, r := d.quoRem(d2, precision, &bb)
 	if normalizeExact && r.IsZero() {
-		return q.Normalize()
+		// Drop trailing zeros after the decimal point only: 100/2 is 50, not 5E1.
+		if q = q.Normalize(); q.exp > 0 {
+			q = q.rescale(0)
+		}
+		return q
 	}
 
 	// the actual rounding decision is based on comparing r*10^precision and d2/2,

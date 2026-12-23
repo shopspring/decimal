@@ -2219,6 +2219,23 @@ func TestDecimal_DivExactQuotientExponent(t *testing.T) {
 	}
 }
 
+func TestDecimal_DivExactQuotientKeepsIntegerZeros(t *testing.T) {
+	for _, tc := range []struct {
+		x, y, coef string
+		exp        int32
+	}{
+		{"100", "2", "50", 0},
+		{"3000", "2", "1500", 0},
+		{"1", "4", "25", -2},
+		{"0", "5", "0", 0},
+	} {
+		got := RequireFromString(tc.x).Div(RequireFromString(tc.y))
+		if got.Coefficient().String() != tc.coef || got.Exponent() != tc.exp {
+			t.Errorf("%s / %s: got %se%d, want %se%d", tc.x, tc.y, got.Coefficient(), got.Exponent(), tc.coef, tc.exp)
+		}
+	}
+}
+
 func TestDecimal_DivInexactQuotientScale(t *testing.T) {
 	defer func(prec int, trim bool) {
 		DivisionPrecision, TrimTrailingZeros = prec, trim

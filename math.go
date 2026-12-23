@@ -1092,6 +1092,10 @@ var _cos = [...]Decimal{
 
 // Cos returns the cosine of the radian argument x. See Sin for the cost of large angles.
 func (d Decimal) Cos() Decimal {
+	if d.IsZero() {
+		return New(1, 0)
+	}
+
 	// make argument positive
 	sign := false
 	if d.IsNegative() {

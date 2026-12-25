@@ -584,6 +584,23 @@ func (d Decimal) absIsOne() bool {
 
 // log10Abs approximates log10(|d|) for d != 0.
 func (d Decimal) log10Abs() float64 {
+	// Near 1, converting the coefficient to float64 loses the low digits and the log terms cancel.
+	// When 0.1 <= |d| < 10 with d.exp < 0, write |d| = 1 + delta with delta = (|c| - 10^-exp) / 10^-exp.
+	if d.exp < 0 {
+		nd, k := int64(d.NumDigits()), -int64(d.exp)
+		if nd == k || nd == k+1 {
+			p := pow10(k)
+			diff := new(big.Int).Abs(d.getValue())
+			diff.Sub(diff, p)
+			if diff.Sign() == 0 {
+				return 0
+			}
+			q := new(big.Float).SetPrec(64).SetInt(diff)
+			q.Quo(q, new(big.Float).SetPrec(64).SetInt(p))
+			delta, _ := q.Float64()
+			return math.Log1p(delta) * math.Log10E
+		}
+	}
 	var m big.Float
 	e2 := new(big.Float).SetInt(d.getValue()).MantExp(&m)
 	mf, _ := m.Float64()

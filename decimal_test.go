@@ -3492,22 +3492,92 @@ func TestDecimal_Pow_OutOfRange(t *testing.T) {
 		{"1.5", "-1000000000000"},
 		{"0.5", "-4000000000.5"},
 		{"0.1", "3000000000"},
+		// Bases within 10^-16 of 1 used to cancel to 0 in log10Abs(), bypassing the
+		// range check and wrapping the int32 exponent or stalling.
+		{"1.0000000000000001", "-60000000000000000000000000.5"},
+		{"1.0000000000000001", "60000000000000000000000000.5"},
+		{"0.9999999999999999", "60000000000000000000000000.5"},
+		{"0.9999999999999999", "-60000000000000000000000000.5"},
+		{"1.00000000000000000001", "-600000000000000000000000000000"},
+		{"-1.00000000000000000001", "-600000000000000000000000000000"},
+		{"1.00000000000000010000000000", "-60000000000000000000000000.5"},
 	} {
 		base, exp := RequireFromString(testCase.Base), RequireFromString(testCase.Exponent)
 
-		if _, err := base.PowWithPrecision(exp, 16); err == nil {
-			t.Errorf("expected out of range error for %s^%s", testCase.Base, testCase.Exponent)
+		if result, err := base.PowWithPrecision(exp, 16); err == nil {
+			t.Errorf("expected out of range error for %s^%s, got %s", testCase.Base, testCase.Exponent, result.ScientificNotationString())
 		}
 		if result := base.Pow(exp); !result.IsZero() {
-			t.Errorf("expected zero value for %s^%s, got %s", testCase.Base, testCase.Exponent, result)
+			t.Errorf("expected zero value for %s^%s, got %s", testCase.Base, testCase.Exponent, result.ScientificNotationString())
 		}
 	}
 
 	if _, err := RequireFromString("1.5").PowBigInt(big.NewInt(-1000000000000)); err == nil {
 		t.Errorf("expected out of range error for 1.5**-1000000000000")
 	}
+	negExp := new(big.Int).Mul(big.NewInt(-6), pow10(29))
+	for _, baseStr := range []string{"1.00000000000000000001", "0.99999999999999999999", "-1.00000000000000000001"} {
+		if result, err := RequireFromString(baseStr).PowBigInt(negExp); err == nil {
+			t.Errorf("expected out of range error for %s**-6e29, got %s", baseStr, result.ScientificNotationString())
+		}
+	}
 	if _, err := New(1, -2).PowInt32(1<<30 + 1); err == nil {
 		t.Errorf("expected out of range error for 0.01**1073741825")
+	}
+}
+
+func TestDecimal_Pow_NearOne(t *testing.T) {
+	// Verify log10Abs preserves precision near 1 across positive/negative offsets and trailing zeros.
+	for _, tc := range []struct {
+		dec  string
+		want float64
+	}{
+		{"1", 0},
+		{"1.000", 0},
+		{"-1.000", 0},
+		{"0.1", -1},
+		{"10", 1},
+		{"1.0000000000000001", 1e-16 * math.Log10E},
+		{"0.9999999999999999", -1e-16 * math.Log10E},
+		{"1.00000000000000000001", 1e-20 * math.Log10E},
+		{"-1.00000000000000000001", 1e-20 * math.Log10E},
+		{"1.000000000000000000010000000000", 1e-20 * math.Log10E},
+		{"1." + strings.Repeat("0", 99) + "1", 1e-100 * math.Log10E},
+		{"0." + strings.Repeat("9", 100), -1e-100 * math.Log10E},
+		{"1." + strings.Repeat("0", 299) + "1", 1e-300 * math.Log10E},
+		{"0." + strings.Repeat("9", 300), -1e-300 * math.Log10E},
+		{"1e1000", 1000},
+		{"1e-1000", -1000},
+	} {
+		got := RequireFromString(tc.dec).log10Abs()
+		if tc.want == 0 {
+			if got != 0 {
+				t.Errorf("log10Abs(%s) = %g, want 0", tc.dec, got)
+			}
+			continue
+		}
+		if relErr := math.Abs(got-tc.want) / math.Abs(tc.want); relErr > 1e-12 {
+			t.Errorf("log10Abs(%s) = %.17g, want %.17g (relErr %g)", tc.dec, got, tc.want, relErr)
+		}
+	}
+
+	// Valid in-range powers of bases near 1 must still compute accurately.
+	for _, tc := range []struct {
+		base, exp, want string
+	}{
+		{"1.00000000000000000001", "100000000000000000000.5", "2.7182818284590452"},
+		{"0.99999999999999999999", "100000000000000000000.5", "0.3678794411714423"},
+		{"1.000000000000000000010000000000", "100000000000000000000.5", "2.7182818284590452"},
+		{"1." + strings.Repeat("0", 249) + "1", "1" + strings.Repeat("0", 250) + ".5", "2.7182818284590452"},
+		{"1." + strings.Repeat("0", 249) + "1", "-1" + strings.Repeat("0", 250), "0.3678794411714423"},
+	} {
+		got, err := RequireFromString(tc.base).PowWithPrecision(RequireFromString(tc.exp), 16)
+		if err != nil {
+			t.Fatalf("%s^%s unexpected error: %v", tc.base, tc.exp, err)
+		}
+		if want := RequireFromString(tc.want); !got.Equal(want) {
+			t.Errorf("%s^%s = %s, want %s", tc.base, tc.exp, got, want)
+		}
 	}
 }
 

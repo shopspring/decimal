@@ -1520,6 +1520,13 @@ func (d Decimal) StringScaled(exp int32) string {
 	return d.rescale(exp).String()
 }
 
+func zeroPadding(n int) string {
+	if n <= len(zeros) {
+		return zeros[:n]
+	}
+	return strings.Repeat("0", n)
+}
+
 func (d Decimal) string(trimTrailingZeros, useScientificNotation bool) string {
 	if d.exp == 0 {
 		return d.getValue().String()
@@ -1528,7 +1535,10 @@ func (d Decimal) string(trimTrailingZeros, useScientificNotation bool) string {
 		if useScientificNotation {
 			return d.ScientificNotationString()
 		}
-		return d.rescale(0).value.String()
+		if d.IsZero() {
+			return "0"
+		}
+		return d.getValue().String() + zeroPadding(int(d.exp))
 	}
 
 	str := d.getValue().String()
@@ -1548,12 +1558,7 @@ func (d Decimal) string(trimTrailingZeros, useScientificNotation bool) string {
 	} else {
 		intPart = "0"
 
-		num0s := -dExpInt - len(str)
-		if num0s <= len(zeros) {
-			leadingZeros = zeros[:num0s]
-		} else {
-			leadingZeros = strings.Repeat("0", num0s)
-		}
+		leadingZeros = zeroPadding(-dExpInt - len(str))
 		fractionalPart = str
 	}
 

@@ -371,3 +371,15 @@ func BenchmarkDecimal_UnmarshalJSON(b *testing.B) {
 		_ = (&Decimal{}).UnmarshalJSON(bstr)
 	}
 }
+
+func BenchmarkDecimal_StringExponent(b *testing.B) {
+	for _, exp := range []int32{-2, 0, 2, 12, 64, 1000} {
+		d := New(12345, exp)
+		b.Run(fmt.Sprintf("exp=%d", exp), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				_ = d.String()
+			}
+		})
+	}
+}

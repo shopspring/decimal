@@ -371,3 +371,23 @@ func BenchmarkDecimal_UnmarshalJSON(b *testing.B) {
 		_ = (&Decimal{}).UnmarshalJSON(bstr)
 	}
 }
+
+func BenchmarkDecimal_RoundBank(b *testing.B) {
+	for _, c := range []struct {
+		name string
+		d    Decimal
+	}{
+		{"Even", RequireFromString("123.445")},
+		{"Odd", RequireFromString("-123.455")},
+		{"BelowHalf", RequireFromString("123.4549")},
+		{"AboveHalf", RequireFromString("123.4451")},
+		{"Large", RequireFromString("123456789012345678901234567890.1250000000000000000000000000001")},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				_ = c.d.RoundBank(2)
+			}
+		})
+	}
+}

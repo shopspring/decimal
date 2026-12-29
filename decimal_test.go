@@ -4644,6 +4644,39 @@ func TestAvg(t *testing.T) {
 	}
 }
 
+func TestRoundBankInt64Boundaries(t *testing.T) {
+	for _, tc := range []struct {
+		n    int64
+		k    int32
+		want int64
+	}{
+		{math.MinInt64, 1, -922337203685477581},
+		{math.MaxInt64, 18, 9},
+		{math.MinInt64, 18, -9},
+		{math.MinInt64, 19, -1},
+		{8499999999999999999, 18, 8},
+		{8500000000000000000, 18, 8},
+		{-8500000000000000000, 18, -8},
+		{-8500000000000000001, 18, -9},
+		{7500000000000000000, 18, 8},
+		{-7500000000000000000, 18, -8},
+	} {
+		d := New(tc.n, -tc.k-2)
+		if got := d.RoundBank(2); !reflect.DeepEqual(got, New(tc.want, -2)) {
+			t.Errorf("%s.RoundBank(2) = %#v, want %#v", d, got, New(tc.want, -2))
+		}
+	}
+	// Keep the same zero representation on both sides of the fast path.
+	want := New(7, 0).Sub(New(7, 0))
+	for _, k := range []int32{1, 18, 19} {
+		for _, n := range []int64{-5, 0, 5} {
+			if got := New(n, -k).RoundBank(0); !reflect.DeepEqual(got, want) {
+				t.Errorf("%de-%d.RoundBank(0) = %#v, want %#v", n, k, got, want)
+			}
+		}
+	}
+}
+
 func TestRoundBankAnomaly(t *testing.T) {
 	a := New(25, -1)
 	b := New(250, -2)

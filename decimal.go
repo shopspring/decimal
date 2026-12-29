@@ -1416,11 +1416,30 @@ func (d Decimal) RoundDown(places int32) Decimal {
 //	NewFromFloat(5.55).RoundBank(1).String() // output: "5.6"
 //	NewFromFloat(555).RoundBank(-1).String() // output: "560"
 func (d Decimal) RoundBank(places int32) Decimal {
+	k := -int64(places) - int64(d.exp)
+	if v := d.getValue(); k > 0 && k <= 18 && v.IsInt64() {
+		// Both the divisor and twice the remainder fit in int64, even
+		// when the coefficient is MinInt64. At a tie, round to even.
+		divisor := int64(pow10Uint64[k])
+		n := v.Int64()
+		q, r := n/divisor, 2*(n%divisor)
+		if r > divisor || (r == divisor && q&1 != 0) {
+			q++
+		} else if r < -divisor || (r == -divisor && q&1 != 0) {
+			q--
+		}
+		result := New(q, -places)
+		if q == 0 {
+			// Keep the empty word slice left by Round for reflect.DeepEqual.
+			result.value.SetBits([]big.Word{})
+		}
+		return result
+	}
 
 	round := d.Round(places)
 
 	// it is a tie when twice the k dropped digits equal 10^k
-	if k := -int64(places) - int64(d.exp); k > 0 && round.getValue().Bit(0) != 0 {
+	if k > 0 && round.getValue().Bit(0) != 0 {
 		var dropped big.Int
 		dropped.Rem(d.getValue(), pow10(k))
 		if dropped.Abs(&dropped).Lsh(&dropped, 1).Cmp(pow10(k)) == 0 {

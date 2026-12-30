@@ -785,45 +785,55 @@ func (d Decimal) Div(d2 Decimal) Decimal {
 //	0 >= r > -abs(d2) * 10 ^(-precision) if d<0
 //
 // Note that precision<0 is allowed as input.
+// QuoRem panics if the remainder cannot be represented as a Decimal.
 func (d Decimal) QuoRem(d2 Decimal, precision int32) (Decimal, Decimal) {
-	return d.quoRem(d2, precision, nil)
+	var bb big.Int
+	q, r, exp := d.quoRem(d2, precision, &bb)
+	if exp < math.MinInt32 {
+		// The remainder may still fit if it has enough trailing zeros.
+		if r.Sign() != 0 {
+			var discarded big.Int
+			r.QuoRem(r, pow10(math.MinInt32-exp), &discarded)
+			if discarded.Sign() != 0 {
+				panic("overflow in decimal QuoRem")
+			}
+		}
+		exp = math.MinInt32
+	}
+	return q, Decimal{value: r, exp: int32(exp)}
 }
 
-// quoRem is QuoRem that also sets bb, if not nil, to the divisor in the units of the remainder.
-func (d Decimal) quoRem(d2 Decimal, precision int32, bb *big.Int) (Decimal, Decimal) {
+// quoRem returns the quotient, remainder coefficient and exponent. It sets bb
+// to the divisor in the units of the remainder for DivRound.
+func (d Decimal) quoRem(d2 Decimal, precision int32, bb *big.Int) (Decimal, *big.Int, int64) {
 	if d2.getValue().Sign() == 0 {
 		panic("decimal division by 0")
 	}
 	scale := -precision
-	e := int64(d.exp) - int64(d2.exp) - int64(scale)
+	scalerest := int64(scale) + int64(d2.exp)
+	e := int64(d.exp) - scalerest
 	if precision == math.MinInt32 || e > math.MaxInt32 || e < math.MinInt32 {
 		panic("overflow in decimal QuoRem")
 	}
-	if bb == nil {
-		bb = new(big.Int)
-	}
 	var aa big.Int
-	var scalerest int32
 	// d = a 10^ea
 	// d2 = b 10^eb
 	if e < 0 {
 		aa = *d.getValue()
 		bb.Mul(d2.getValue(), pow10(-e))
-		scalerest = d.exp
+		scalerest = int64(d.exp)
 		// now aa = a
 		//     bb = b 10^(scale + eb - ea)
 	} else {
 		aa.Mul(d.getValue(), pow10(e))
 		*bb = *d2.getValue()
-		scalerest = scale + d2.exp
 		// now aa = a ^ (ea - eb - scale)
 		//     bb = b
 	}
 	var q, r big.Int
 	q.QuoRem(&aa, bb, &r)
 	dq := Decimal{value: &q, exp: scale}
-	dr := Decimal{value: &r, exp: scalerest}
-	return dq, dr
+	return dq, &r, scalerest
 }
 
 // DivRound divides and rounds to a given precision
@@ -836,11 +846,11 @@ func (d Decimal) quoRem(d2 Decimal, precision int32, bb *big.Int) (Decimal, Deci
 func (d Decimal) DivRound(d2 Decimal, precision int32) Decimal {
 	// quoRem already checks initialization
 	var bb big.Int
-	q, r := d.quoRem(d2, precision, &bb)
+	q, r, _ := d.quoRem(d2, precision, &bb)
 	// the actual rounding decision is based on comparing r*10^precision and d2/2,
-	// which is comparing 2*|r.value| and |bb|
+	// which is comparing 2*|r| and |bb|
 	var rv2 big.Int
-	rv2.Abs(r.getValue())
+	rv2.Abs(r)
 	rv2.Lsh(&rv2, 1)
 	if rv2.CmpAbs(&bb) < 0 {
 		return q

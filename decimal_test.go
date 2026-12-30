@@ -550,6 +550,24 @@ func TestRequireFromStringErrs(t *testing.T) {
 	}
 }
 
+func TestNewFromFloatWithExponentLargeScale(t *testing.T) {
+	for _, tc := range []struct {
+		value float64
+		exp   int32
+		coeff int64
+	}{
+		{math.MaxFloat64, 308, 2},
+		{math.MaxFloat64, 309, 0},
+		{-math.MaxFloat64, 309, 0},
+		{math.SmallestNonzeroFloat64, math.MaxInt32, 0},
+	} {
+		d := NewFromFloatWithExponent(tc.value, tc.exp)
+		if d.Exponent() != tc.exp || d.Coefficient().Cmp(big.NewInt(tc.coeff)) != 0 {
+			t.Errorf("NewFromFloatWithExponent(%g, %d) = %se%d, want %de%d", tc.value, tc.exp, d.Coefficient(), d.Exponent(), tc.coeff, tc.exp)
+		}
+	}
+}
+
 func TestNewFromFloatWithExponent(t *testing.T) {
 	type Inp struct {
 		float float64

@@ -5226,3 +5226,26 @@ func TestRoundingExponentNormalization(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeErrorLeavesReceiverUnchanged(t *testing.T) {
+	want := RequireFromString("1.23")
+	for _, tc := range []struct {
+		name   string
+		decode func(d *Decimal) error
+	}{
+		{"UnmarshalJSON", func(d *Decimal) error { return d.UnmarshalJSON([]byte(`"not-a-number"`)) }},
+		{"UnmarshalText", func(d *Decimal) error { return d.UnmarshalText([]byte("not-a-number")) }},
+		{"Scan string", func(d *Decimal) error { return d.Scan("not-a-number") }},
+		{"Scan []byte", func(d *Decimal) error { return d.Scan([]byte("not-a-number")) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := want
+			if err := tc.decode(&d); err == nil {
+				t.Fatal("expected an error")
+			}
+			if !d.Equal(want) {
+				t.Errorf("receiver changed on decode error: want %s, got %s", want, d)
+			}
+		})
+	}
+}

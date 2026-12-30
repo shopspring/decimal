@@ -16,10 +16,10 @@ func (d *Decimal) UnmarshalJSON(decimalBytes []byte) error {
 	}
 
 	decimal, err := NewFromString(unquoteIfQuoted(string(decimalBytes)))
-	*d = decimal
 	if err != nil {
 		return fmt.Errorf("error decoding string '%s': %s", string(decimalBytes), err)
 	}
+	*d = decimal
 	return nil
 }
 
@@ -136,14 +136,20 @@ func (d *Decimal) Scan(value interface{}) error {
 		return nil
 
 	case string:
-		var err error
-		*d, err = NewFromString(unquoteIfQuoted(v))
-		return err
+		dec, err := NewFromString(unquoteIfQuoted(v))
+		if err != nil {
+			return err
+		}
+		*d = dec
+		return nil
 
 	case []byte:
-		var err error
-		*d, err = NewFromString(unquoteIfQuoted(string(v)))
-		return err
+		dec, err := NewFromString(unquoteIfQuoted(string(v)))
+		if err != nil {
+			return err
+		}
+		*d = dec
+		return nil
 	}
 	return fmt.Errorf("could not convert value '%+v' to any known type", value)
 }
@@ -159,10 +165,10 @@ func (d *Decimal) UnmarshalText(text []byte) error {
 	str := string(text)
 
 	dec, err := NewFromString(str)
-	*d = dec
 	if err != nil {
 		return fmt.Errorf("error decoding string '%s': %s", str, err)
 	}
+	*d = dec
 
 	return nil
 }

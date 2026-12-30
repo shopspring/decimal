@@ -2206,6 +2206,31 @@ func TestDecimal_Div(t *testing.T) {
 	}
 }
 
+func TestDecimal_QuoRemRemainderExponent(t *testing.T) {
+	// Scaling the dividend by ten is safe, but the remainder 1e-2147483649
+	// cannot be represented. Its exponent used to wrap to math.MaxInt32.
+	d := New(1, math.MinInt32)
+	if !didPanic(func() { d.QuoRem(New(3, math.MinInt32), 1) }) {
+		t.Error("expected overflow for an unrepresentable remainder")
+	}
+
+	// A remainder with enough trailing zeros can still be represented.
+	q, r := New(-4, math.MinInt32).QuoRem(New(150, math.MinInt32), 2)
+	if !q.Equal(New(-2, -2)) || r.Exponent() != math.MinInt32 || r.Coefficient().Int64() != -1 {
+		t.Errorf("unexpected quotient %s or remainder %ve%d", q, r.Coefficient(), r.Exponent())
+	}
+
+	q, r = d.QuoRem(New(2, math.MinInt32), 1)
+	if !q.Equal(New(5, -1)) || !r.IsZero() {
+		t.Error("exact division should still work")
+	}
+
+	// DivRound only needs the remainder coefficient to round the quotient.
+	if got := d.DivRound(New(6, math.MinInt32), 1); !got.Equal(New(2, -1)) {
+		t.Errorf("expected 0.2, got %s", got)
+	}
+}
+
 func TestDecimal_QuoRem(t *testing.T) {
 	type Inp4 struct {
 		d   string

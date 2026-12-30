@@ -1184,7 +1184,7 @@ func (d Decimal) StringFixedCash(interval uint8) string {
 //   - %v and %s print String(), and %q, %x and %X quote it or print it in hex, as for any fmt.Stringer.
 //   - %f and %F print fixed-point notation. With a precision, as in %.2f, the decimal is rounded like
 //     StringFixed. Without one, it's printed exactly, like String() but never in scientific notation.
-//     Width and the '-', '+', ' ' and '0' flags work as they do for floats.
+//     Width and the '-', '+', ' ', '0' and '#' flags work as they do for floats.
 //   - %#v prints Go syntax that recreates the decimal exactly, such as decimal.New(314, -2).
 //
 // Other verbs print fmt's usual error, such as %!d(decimal.Decimal=3.14).
@@ -1238,6 +1238,9 @@ func (d Decimal) formatFixed(f fmt.State) {
 		s = d.StringFixed(int32(prec))
 	} else {
 		s = d.string(TrimTrailingZeros, false)
+	}
+	if f.Flag('#') && !strings.Contains(s, ".") {
+		s += "."
 	}
 
 	sign := ""

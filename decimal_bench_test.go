@@ -16,6 +16,12 @@ func (p DecimalSlice) Len() int           { return len(p) }
 func (p DecimalSlice) Swap(i, j int)      { p[i], p[j] = p[j], p[i] }
 func (p DecimalSlice) Less(i, j int) bool { return p[i].Cmp(p[j]) < 0 }
 
+func BenchmarkNewFromFloatWithExponentLargeScale(b *testing.B) {
+	for i := 0; i < b.N; i++ {
+		NewFromFloatWithExponent(1.25, 100000)
+	}
+}
+
 func BenchmarkNewFromFloatWithExponent(b *testing.B) {
 	rng := rand.New(rand.NewSource(0xdead1337))
 	in := make([]float64, b.N)

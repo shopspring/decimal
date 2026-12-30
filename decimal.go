@@ -520,6 +520,12 @@ func NewFromFloatWithExponent(value float64, exp int32) Decimal {
 
 	exp2 -= 1023 + 52
 
+	// Every finite float64 is smaller in magnitude than half of 10^309.
+	// Avoid building 5^exp and overflowing exp2 - exp for large exponents.
+	if exp > 308 {
+		return New(0, exp)
+	}
+
 	// normalizing base-2 values
 	for mant&1 == 0 {
 		mant = mant >> 1

@@ -231,6 +231,10 @@ func NewFromBigFloat(value *big.Float) (Decimal, error) {
 	if value.Sign() == 0 {
 		return New(0, 0), nil
 	}
+	maxExp2 := (float64(MaxDecodeExponent)+2)*math.Log2(10) + float64(value.Prec())
+	if exp2 := value.MantExp(nil); math.Abs(float64(exp2)) > maxExp2 {
+		return Decimal{}, fmt.Errorf("can't convert *big.Float to decimal: binary exponent %d exceeds MaxDecodeExponent (%d)", exp2, MaxDecodeExponent)
+	}
 	return NewFromString(value.Text('g', -1))
 }
 

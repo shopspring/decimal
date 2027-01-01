@@ -849,6 +849,25 @@ func TestNewFromBigFloat_Error(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("huge binary exponent", func(t *testing.T) {
+		for _, exp := range []int{-1 << 20, 1 << 20, big.MinExp, big.MaxExp} {
+			f := new(big.Float).SetMantExp(big.NewFloat(0.5), exp)
+			done := make(chan error, 1)
+			go func() {
+				_, err := NewFromBigFloat(f)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Errorf("exponent %d: expected error, got nil", exp)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("exponent %d: NewFromBigFloat did not return within 5s", exp)
+			}
+		}
+	})
 }
 
 func TestCopy(t *testing.T) {

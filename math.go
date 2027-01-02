@@ -86,6 +86,13 @@ func (d Decimal) PowWithPrecision(d2 Decimal, precision int32) (Decimal, error) 
 	}
 
 	if d2.IsInteger() {
+		if d.absIsOne() && d2.exp > 0 {
+			// d2 is a multiple of 10, so it is even and (±1)^d2 = 1 without rescaling d2.
+			if d2.Sign() >= 0 {
+				return Decimal{oneInt, 0}, nil
+			}
+			return d.powNegInt(twoInt, precision)
+		}
 		return d.powBigIntWithPrecision(d2.BigInt(), precision)
 	}
 
@@ -139,23 +146,45 @@ var errPowOutOfRange = fmt.Errorf("cannot represent result of power operation, i
 const powExactBits = 3000
 
 func (d Decimal) powBigIntWithPrecision(exp *big.Int, precision int32) (Decimal, error) {
+	if d.IsZero() {
+		if exp.Sign() == 0 {
+			return Decimal{}, fmt.Errorf("cannot represent undefined value of 0**0")
+		}
+		if exp.Sign() < 0 {
+			return Decimal{}, fmt.Errorf("cannot represent infinity value of 0 ** y, where y < 0")
+		}
+		return Decimal{zeroInt, 0}, nil
+	}
 	switch {
 	case exp.Sign() > 0:
 		return d.powExact(exp)
-	case d.IsZero() && exp.Sign() == 0:
-		return Decimal{}, fmt.Errorf("cannot represent undefined value of 0**0")
 	case exp.Sign() == 0:
 		return Decimal{oneInt, 0}, nil
-	case d.IsZero():
-		return Decimal{}, fmt.Errorf("cannot represent infinity value of 0 ** y, where y < 0")
 	}
 	return d.powNegInt(new(big.Int).Neg(exp), precision)
 }
 
 // powExact returns d^n for n > 0.
 func (d Decimal) powExact(n *big.Int) (Decimal, error) {
+	if d.absIsOne() {
+		if d.Sign() < 0 && n.Bit(0) == 1 {
+			return New(-1, 0), nil
+		}
+		return Decimal{oneInt, 0}, nil
+	}
 	exp := new(big.Int).Mul(n, big.NewInt(int64(d.exp)))
 	if !exp.IsInt64() || exp.Int64() > math.MaxInt32 || exp.Int64() < math.MinInt32 {
+		// Trailing zeros in a power of ten (such as 0.10 or 10.00) can push n*d.exp past int32
+		// even when the normalized exponent fits.
+		if norm := d.Normalize(); norm.getValue().CmpAbs(oneInt) == 0 {
+			exp = new(big.Int).Mul(n, big.NewInt(int64(norm.exp)))
+			if exp.IsInt64() && exp.Int64() <= math.MaxInt32 && exp.Int64() >= math.MinInt32 {
+				if norm.Sign() < 0 && n.Bit(0) == 1 {
+					return New(-1, int32(exp.Int64())), nil
+				}
+				return Decimal{oneInt, int32(exp.Int64())}, nil
+			}
+		}
 		return Decimal{}, errPowOutOfRange
 	}
 	return Decimal{new(big.Int).Exp(d.getValue(), n, nil), int32(exp.Int64())}, nil

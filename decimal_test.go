@@ -3573,6 +3573,115 @@ func TestDecimal_PowBigInt_UndefinedResult(t *testing.T) {
 	}
 }
 
+func TestDecimal_Pow_TrailingZeros(t *testing.T) {
+	hugeEven := new(big.Int).Exp(big.NewInt(10), big.NewInt(30), nil)
+	hugeOdd := new(big.Int).Add(hugeEven, big.NewInt(1))
+
+	// Zero with non-zero exponent must behave the same in PowInt32/PowBigInt as in PowWithPrecision.
+	for _, base := range []Decimal{New(0, -1), New(0, -2), New(0, 5)} {
+		got, err := base.PowInt32(1<<30 + 1)
+		if err != nil || !got.IsZero() || got.Exponent() != 0 {
+			t.Errorf("(%de%d).PowInt32(%d) = %de%d, %v; want 0e0, nil",
+				base.Coefficient(), base.Exponent(), 1<<30+1, got.Coefficient(), got.Exponent(), err)
+		}
+		got, err = base.PowBigInt(hugeEven)
+		if err != nil || !got.IsZero() || got.Exponent() != 0 {
+			t.Errorf("(%de%d).PowBigInt(1e30) = %de%d, %v; want 0e0, nil",
+				base.Coefficient(), base.Exponent(), got.Coefficient(), got.Exponent(), err)
+		}
+	}
+
+	// ±1 with trailing zeros must not overflow int32 exponent or return 0 from Pow.
+	for _, tc := range []struct {
+		base string
+		exp  int32
+		want Decimal
+	}{
+		{"1.00", 1<<30 + 1, New(1, 0)},
+		{"1.00", 1<<30 + 2, New(1, 0)},
+		{"-1.00", 1<<30 + 1, New(-1, 0)},
+		{"-1.00", 1<<30 + 2, New(1, 0)},
+		{"0.10", 1<<30 + 1, New(1, -(1<<30 + 1))},
+		{"-0.10", 1<<30 + 1, New(-1, -(1<<30 + 1))},
+		{"-0.10", 1<<30 + 2, New(1, -(1<<30 + 2))},
+		{"10.00", 1<<30 + 1, New(1, 1<<30+1)},
+		{"-10.00", 1<<30 + 1, New(-1, 1<<30+1)},
+		{"-10.00", 1<<30 + 2, New(1, 1<<30+2)},
+	} {
+		base := RequireFromString(tc.base)
+		got, err := base.PowInt32(tc.exp)
+		if err != nil || !got.Equal(tc.want) {
+			t.Errorf("(%s).PowInt32(%d) = %de%d, %v; want %de%d, nil",
+				tc.base, tc.exp, got.Coefficient(), got.Exponent(), err, tc.want.Coefficient(), tc.want.Exponent())
+		}
+		got, err = base.PowWithPrecision(NewFromInt32(tc.exp), 16)
+		if err != nil || !got.Equal(tc.want) {
+			t.Errorf("(%s).PowWithPrecision(%d, 16) = %de%d, %v; want %de%d, nil",
+				tc.base, tc.exp, got.Coefficient(), got.Exponent(), err, tc.want.Coefficient(), tc.want.Exponent())
+		}
+		if got := base.Pow(NewFromInt32(tc.exp)); !got.Equal(tc.want) {
+			t.Errorf("(%s).Pow(%d) = %de%d; want %de%d",
+				tc.base, tc.exp, got.Coefficient(), got.Exponent(), tc.want.Coefficient(), tc.want.Exponent())
+		}
+	}
+
+	// Huge big.Int exponents on ±1 with trailing zeros, and exact int32 exponent boundary on 0.10.
+	for _, tc := range []struct {
+		base string
+		exp  *big.Int
+		want Decimal
+	}{
+		{"1.00", hugeEven, New(1, 0)},
+		{"1.00", hugeOdd, New(1, 0)},
+		{"-1.00", hugeEven, New(1, 0)},
+		{"-1.00", hugeOdd, New(-1, 0)},
+		{"0.10", big.NewInt(1 << 31), New(1, math.MinInt32)},
+	} {
+		base := RequireFromString(tc.base)
+		got, err := base.PowBigInt(tc.exp)
+		if err != nil || !got.Equal(tc.want) {
+			t.Errorf("(%s).PowBigInt(%s) = %de%d, %v; want %de%d, nil",
+				tc.base, tc.exp, got.Coefficient(), got.Exponent(), err, tc.want.Coefficient(), tc.want.Exponent())
+		}
+	}
+
+	// Large positive-exponent integer exponents on ±1 should not rescale d2.
+	for _, base := range []Decimal{New(1, 0), New(-1, 0), New(100, -2), New(-100, -2)} {
+		for _, exp := range []Decimal{New(1, 20), New(0, 20)} {
+			got, err := base.PowWithPrecision(exp, 16)
+			if err != nil || !got.Equal(New(1, 0)) {
+				t.Errorf("(%de%d).PowWithPrecision(%de%d, 16) = %de%d, %v; want 1, nil",
+					base.Coefficient(), base.Exponent(), exp.Coefficient(), exp.Exponent(), got.Coefficient(), got.Exponent(), err)
+			}
+		}
+		got, err := base.PowWithPrecision(New(-1, 20), 16)
+		if err != nil || !got.Equal(New(1, 0)) || got.Exponent() != -16 {
+			t.Errorf("(%de%d).PowWithPrecision(-1e20, 16) = %de%d, %v; want 1e0 (exp -16), nil",
+				base.Coefficient(), base.Exponent(), got.Coefficient(), got.Exponent(), err)
+		}
+		if _, err := base.PowWithPrecision(New(-1, 20), math.MinInt32); err == nil {
+			t.Errorf("(%de%d).PowWithPrecision(-1e20, MinInt32): expected out of range error",
+				base.Coefficient(), base.Exponent())
+		}
+	}
+
+	// Truly out-of-range powers with trailing zeros must still return an error.
+	for _, tc := range []struct {
+		base string
+		exp  *big.Int
+	}{
+		{"0.010", big.NewInt(1<<30 + 1)},
+		{"0.10", big.NewInt(1<<31 + 1)},
+		{"10.00", big.NewInt(1 << 31)},
+		{"2.00", hugeEven},
+	} {
+		if got, err := RequireFromString(tc.base).PowBigInt(tc.exp); err == nil {
+			t.Errorf("(%s).PowBigInt(%s) = %de%d, want out of range error",
+				tc.base, tc.exp, got.Coefficient(), got.Exponent())
+		}
+	}
+}
+
 func TestDecimal_SqrtRound(t *testing.T) {
 	for _, c := range []struct {
 		in     string
